@@ -65,10 +65,31 @@ jobs:
             node - <<'NODE'
           const fs = require("fs");
           const lines = fs.readFileSync("cargo-test.log", "utf8").split(/\r?\n/);
-          for (const line of lines.slice(-150)) {
-            if (!line.trim()) continue;
-            const msg = line.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-            console.log("::error::" + msg.slice(0, 8000));
+          const keeps = [];
+          let inBlock = false;
+          for (const line of lines) {
+            if (/^---- .+ stdout ----$/.test(line)) {
+              inBlock = true;
+              keeps.push(line);
+              continue;
+            }
+            if (inBlock) {
+              if (/^(---- |failures:|test result:)/.test(line)) {
+                inBlock = false;
+              } else {
+                keeps.push(line);
+                continue;
+              }
+            }
+            if (/^test .* FAILED$/.test(line) || /^test result: FAILED/.test(line) || /^error: test failed/.test(line)) {
+              keeps.push(line);
+            }
+          }
+          const digest = keeps.join("\n").trim() || "(未能从 cargo-test.log 提取失败块)";
+          const chunks = digest.match(/[\s\S]{1,2500}/g) || [];
+          for (const chunk of chunks.slice(0, 8)) {
+            const msg = chunk.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+            console.log("::error::" + msg);
           }
           NODE
           fi
