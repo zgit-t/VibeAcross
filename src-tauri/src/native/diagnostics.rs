@@ -63,6 +63,7 @@ impl LogSink {
             .as_ref()
             .and_then(|file| file.metadata().ok())
             .map(|meta| meta.len())
+            .or_else(|| std::fs::metadata(&self.path).ok().map(|meta| meta.len()))
             .unwrap_or(0);
         if current > 0 && current.saturating_add(incoming) > max_bytes {
             self.rotate();
@@ -574,6 +575,35 @@ mod tests {
         assert!(std::fs::metadata(&path).unwrap().len() < 200);
         let rotated = std::fs::metadata(rotated_path(&path)).unwrap();
         assert!(rotated.len() >= 120 && rotated.len() <= 200);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_write_rotates_preexisting_oversized_log() {
+        let dir = std::env::temp_dir().join(format!(
+            "vibeacross-diag-rotate-existing-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vibeacross-opencode.log");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(rotated_path(&path));
+        std::fs::write(&path, "old-line\n".repeat(40)).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > 200);
+
+        let mut sink = LogSink::new(path.clone());
+        sink.append("new-line\n", 200);
+
+        assert!(
+            rotated_path(&path).is_file(),
+            "首次写入前也应轮转已有超大日志"
+        );
+        let current = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(current, "new-line\n");
+        let rotated = std::fs::read_to_string(rotated_path(&path)).unwrap();
+        assert!(rotated.contains("old-line"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
