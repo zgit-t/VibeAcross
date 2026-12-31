@@ -283,6 +283,13 @@ fn window_not_allowed(policy: &CommandPolicy, reason: &str) -> AppError {
 /// - `floating`：按 `floating` 字段；`Conditional` 在基础校验通过后由命令专属守卫继续判定。
 /// - 其它 label：一律拒绝。
 pub fn ensure_caller_label(label: &str, policy: &CommandPolicy) -> Result<(), AppError> {
+    // 未登记策略的命令一律拒绝，与调用来源无关（保险：防止新增命令漏登记策略）。
+    if policy.name == UNKNOWN_POLICY.name {
+        return Err(AppError::new(
+            "WINDOW_NOT_ALLOWED",
+            "该命令未登记调用来源策略，已拒绝执行。",
+        ));
+    }
     match label {
         WINDOW_MAIN => Ok(()),
         WINDOW_FLOATING => match policy.floating {
