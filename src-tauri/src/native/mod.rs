@@ -581,37 +581,67 @@ pub fn sync(
 ) -> Result<SyncOutcome, AppError> {
     let listing = list_native_with_state(conn, backend, detector, project_id, tool_install_id)?;
     let association = project_tools::ensure(conn, project_id, tool_install_id)?;
-    let identity = native_claims::association_identity(conn, &association.id)?;
-    let mut sessions_out = Vec::with_capacity(listing.items.len());
+
+    // 归属判定、既有记录判定与写入在同一个事务快照内完成：
+    // 先批量预取（claims 归属 / 已有会话标识），再循环内只做内存判断与单事务写入，
+    // 不再为每条原生会话分别查询归属、查找既有记录或单独开事务。
+    let tx = conn.unchecked_transaction()?;
+    let identity = native_claims::association_identity(&tx, &association.id)?;
+    let claim_tool_id = identity.as_ref().map(|(tool_id, _)| tool_id.clone());
+    let mut owners = match claim_tool_id.as_deref() {
+        Some(tool_id) => native_claims::owners_for_tool(&tx, tool_id)?,
+        None => std::collections::HashMap::new(),
+    };
+    let mut existing_ids = sessions::existing_native_ids(&tx, &association.id)?;
+    let mut pending_claims: Vec<String> = Vec::new();
+    let mut included_ids: Vec<String> = Vec::with_capacity(listing.items.len());
     let mut skipped = 0usize;
+
     for native in &listing.items {
-        let available = match identity.as_ref() {
-            Some((tool_id, _)) => native_claims::is_available_for(
-                conn,
-                tool_id,
-                &native.native_id,
-                project_id,
-            )?,
-            None => true,
-        };
-        if !available {
+        // 已被其它项目身份（含已移除项目）认领的原生会话不写入、不改投当前项目。
+        if matches!(
+            owners.get(&native.native_id),
+            Some(owner) if owner != project_id
+        ) {
             skipped += 1;
             continue;
         }
-        let name = native
-            .title
-            .clone()
-            .unwrap_or_else(|| format!("会话 {}", short_id(&native.native_id)));
-        // 竞态兜底：极端情况下（并发同步）该会话可能在检查后被其它项目认领，
-        // 此时如实计入 `skipped`，绝不写入当前项目。
-        match sessions::upsert_native(conn, &association.id, &name, &native.native_id, None) {
-            Ok(session) => sessions_out.push(session),
-            Err(error) if error.code == "SESSION_NATIVE_CLAIMED_ELSEWHERE" => {
-                skipped += 1;
-            }
-            Err(error) => return Err(error),
+        if !existing_ids.contains(&native.native_id) {
+            let name = native
+                .title
+                .clone()
+                .unwrap_or_else(|| format!("会话 {}", short_id(&native.native_id)));
+            sessions::insert_native_in_tx(&tx, &association.id, &name, &native.native_id, None)?;
+            existing_ids.insert(native.native_id.clone());
         }
+        // 归属登记（幂等）：仅对尚未登记的会话插入，已属于本项目或其它身份的保持不变。
+        // 既有本地记录即使归属登记未归本项目也不改动记录本身，与 upsert_native 语义一致。
+        if claim_tool_id.is_some() && !owners.contains_key(&native.native_id) {
+            owners.insert(native.native_id.clone(), project_id.to_string());
+            pending_claims.push(native.native_id.clone());
+        }
+        included_ids.push(native.native_id.clone());
     }
+
+    if let Some(tool_id) = claim_tool_id.as_deref() {
+        native_claims::claim_many(&tx, tool_id, project_id, &pending_claims)?;
+    }
+    tx.commit()?;
+
+    // 事务提交后一次性取回该关联下的会话（路径状态按去重路径批量回填），按枚举顺序组装结果。
+    let all = sessions::list_for_association(conn, &association.id)?;
+    let by_native: std::collections::HashMap<String, Session> = all
+        .into_iter()
+        .filter_map(|session| {
+            let native_id = session.native_session_id.clone()?;
+            Some((native_id, session))
+        })
+        .collect();
+    let sessions_out: Vec<Session> = included_ids
+        .iter()
+        .filter_map(|native_id| by_native.get(native_id).cloned())
+        .collect();
+
     Ok(SyncOutcome {
         state: listing.state,
         sessions: sessions_out,

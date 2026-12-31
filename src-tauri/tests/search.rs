@@ -126,6 +126,46 @@ fn matches_projects_tasks_and_sessions_by_keyword() {
 }
 
 #[test]
+fn search_reports_missing_project_dir_across_all_result_kinds() {
+    let db = memory_db();
+    let conn = db.conn().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = workspace.path().join("alpha-dir");
+    std::fs::create_dir_all(&project_dir).unwrap();
+
+    let project = projects::create_project(
+        &conn,
+        "Alpha",
+        project_dir.to_str().unwrap(),
+    )
+    .unwrap();
+    tasks::create_task(&conn, new_task(&project.id, "Alpha task", None)).unwrap();
+    workspace::create_session(
+        &conn,
+        &StubDetector,
+        WorkspaceSessionInput {
+            project_id: project.id.clone(),
+            tool_id: None,
+            task_id: None,
+            label: Some("alpha context".to_string()),
+        },
+    )
+    .unwrap();
+
+    let before = global_search(&conn, "alpha", None).unwrap();
+    assert!(before.projects[0].path_exists);
+    assert!(before.tasks[0].project_path_exists);
+    assert!(before.sessions[0].project_path_exists);
+
+    // 目录消失后：三类结果都通过批量回填得到 false（行映射本身不访问文件系统）。
+    std::fs::remove_dir_all(&project_dir).unwrap();
+    let after = global_search(&conn, "alpha", None).unwrap();
+    assert!(!after.projects[0].path_exists);
+    assert!(!after.tasks[0].project_path_exists);
+    assert!(!after.sessions[0].project_path_exists);
+}
+
+#[test]
 fn search_is_case_insensitive_for_ascii() {
     let db = memory_db();
     let conn = db.conn().unwrap();

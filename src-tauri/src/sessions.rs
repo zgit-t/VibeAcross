@@ -13,12 +13,13 @@
 
 use crate::error::AppError;
 use crate::native_claims;
+use crate::path_probe;
 use crate::project_tools;
 use crate::projects;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::collections::HashSet;
 
 /// 显示名称最大长度。
 const DISPLAY_NAME_MAX: usize = 120;
@@ -119,8 +120,11 @@ const SELECT_SQL: &str = "SELECT s.id, s.project_tool_id, pt.project_id, pt.tool
      LEFT JOIN projects p ON p.id = pt.project_id
      LEFT JOIN tool_installations t ON t.id = pt.tool_id";
 
+/// 纯行映射：不做任何文件系统访问。
+///
+/// `project_path_exists` 先置 `false`；调用方必须通过 [`read_session_row`] 读取
+/// 并在收集结果后用 [`finalize_sessions`] 按去重路径批量回填。
 fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
-    let project_path: Option<String> = row.get("project_path")?;
     Ok(Session {
         id: row.get("id")?,
         project_tool_id: row.get("project_tool_id")?,
@@ -135,11 +139,39 @@ fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         last_used_at: row.get("last_used_at")?,
-        project_path_exists: project_path
-            .as_deref()
-            .map(|path| Path::new(path).is_dir())
-            .unwrap_or(false),
+        project_path_exists: false,
     })
+}
+
+/// 读取一行会话及其所属项目路径（`project_path` 列），供批量回填路径状态。
+pub(crate) fn read_session_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(Option<String>, Session)> {
+    let project_path: Option<String> = row.get("project_path")?;
+    Ok((project_path, row_to_session(row)?))
+}
+
+/// 按去重路径一次性回填 `project_path_exists`，保持输入顺序。
+pub(crate) fn finalize_sessions(rows: Vec<(Option<String>, Session)>) -> Vec<Session> {
+    let probe = path_probe::existing_dirs(
+        rows.iter()
+            .filter_map(|(project_path, _)| project_path.as_deref()),
+    );
+    rows.into_iter()
+        .map(|(project_path, mut session)| {
+            session.project_path_exists = project_path
+                .as_deref()
+                .and_then(|path| probe.get(path).copied())
+                .unwrap_or(false);
+            session
+        })
+        .collect()
+}
+
+fn finalize_session(row: (Option<String>, Session)) -> Session {
+    finalize_sessions(vec![row])
+        .pop()
+        .expect("单行会话映射结果恰好一条")
 }
 
 fn validate_display_name(raw: &str) -> Result<String, AppError> {
@@ -205,13 +237,15 @@ fn resolve_working_directory(
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Session, AppError> {
-    conn.query_row(&format!("{SELECT_SQL} WHERE s.id = ?1"), [id], row_to_session)
+    let row = conn
+        .query_row(&format!("{SELECT_SQL} WHERE s.id = ?1"), [id], read_session_row)
         .map_err(|error| match error {
             rusqlite::Error::QueryReturnedNoRows => {
                 AppError::new("SESSION_NOT_FOUND", "未找到该会话记录。")
             }
             other => other.into(),
-        })
+        })?;
+    Ok(finalize_session(row))
 }
 
 /// 查询会话列表。可按项目 / 工具 / 状态过滤；不同工具的会话互不可见。
@@ -254,12 +288,12 @@ pub fn list(conn: &Connection, query: &SessionQuery) -> Result<Vec<Session>, App
     let params: Vec<&dyn rusqlite::types::ToSql> =
         values.iter().map(|value| value.as_ref()).collect();
     let mut statement = conn.prepare(&sql)?;
-    let rows = statement.query_map(params.as_slice(), row_to_session)?;
-    let mut sessions = Vec::new();
+    let rows = statement.query_map(params.as_slice(), read_session_row)?;
+    let mut mapped = Vec::new();
     for row in rows {
-        sessions.push(row?);
+        mapped.push(row?);
     }
-    Ok(sessions)
+    Ok(finalize_sessions(mapped))
 }
 
 /// 创建会话。所属「项目 × 工具」关联不存在时自动建立。
@@ -339,9 +373,9 @@ pub fn find_by_native(
         "{SELECT_SQL} WHERE s.project_tool_id = ?1 AND s.native_session_id = ?2"
     ))?;
     let mut rows =
-        statement.query_map(params![project_tool_id, native_session_id], row_to_session)?;
+        statement.query_map(params![project_tool_id, native_session_id], read_session_row)?;
     match rows.next() {
-        Some(row) => Ok(Some(row?)),
+        Some(row) => Ok(Some(finalize_session(row?))),
         None => Ok(None),
     }
 }
@@ -384,19 +418,39 @@ pub fn insert_native(
     native_session_id: &str,
     working_directory: Option<&str>,
 ) -> Result<Session, AppError> {
+    // 归属登记与会话行原子写入，失败一并回滚，避免残留
+    // 「已认领却无会话」的归属记录。
+    let tx = conn.unchecked_transaction()?;
+    if !record_native_claim(&tx, project_tool_id, native_session_id)? {
+        return Err(claimed_elsewhere_err());
+    }
+    let id = insert_native_in_tx(
+        &tx,
+        project_tool_id,
+        display_name,
+        native_session_id,
+        working_directory,
+    )?;
+    tx.commit()?;
+    get(conn, &id)
+}
+
+/// 在调用方事务内插入一条原生会话行：只做字段校验与插入，不做归属检查、不开启事务。
+///
+/// 供批量原生会话同步在单个事务里复用；归属检查由调用方在同一事务内完成。
+pub(crate) fn insert_native_in_tx(
+    conn: &Connection,
+    project_tool_id: &str,
+    display_name: &str,
+    native_session_id: &str,
+    working_directory: Option<&str>,
+) -> Result<String, AppError> {
     let display_name = validate_display_name(display_name)?;
     let native_session_id = normalize_native_id(&Some(native_session_id.to_string()))?
         .ok_or_else(|| AppError::new("SESSION_NATIVE_ID_REQUIRED", "原生会话标识不能为空。"))?;
     let id = uuid::Uuid::new_v4().to_string();
     let now = crate::now_iso();
-
-    // 与 create 同理：归属登记与会话行原子写入，失败一并回滚，避免残留
-    // 「已认领却无会话」的归属记录。
-    let tx = conn.unchecked_transaction()?;
-    if !record_native_claim(&tx, project_tool_id, &native_session_id)? {
-        return Err(claimed_elsewhere_err());
-    }
-    tx.execute(
+    conn.execute(
         "INSERT INTO sessions
             (id, project_tool_id, display_name, native_session_id, working_directory,
              status, created_at, updated_at, last_used_at)
@@ -422,8 +476,40 @@ pub fn insert_native(
         }
         other => other.into(),
     })?;
-    tx.commit()?;
-    get(conn, &id)
+    Ok(id)
+}
+
+/// 某「项目 × 工具」关联下已存在的原生会话标识（批量预取，避免逐条查询）。
+pub(crate) fn existing_native_ids(
+    conn: &Connection,
+    project_tool_id: &str,
+) -> Result<HashSet<String>, AppError> {
+    let mut statement = conn.prepare(
+        "SELECT native_session_id FROM sessions
+         WHERE project_tool_id = ?1 AND native_session_id IS NOT NULL",
+    )?;
+    let rows = statement.query_map([project_tool_id], |row| row.get::<_, String>(0))?;
+    let mut ids = HashSet::new();
+    for row in rows {
+        ids.insert(row?);
+    }
+    Ok(ids)
+}
+
+/// 某「项目 × 工具」关联下的全部会话（路径状态按去重路径批量回填）。
+///
+/// 供原生会话同步在事务提交后一次性取回结果，不再逐条 `get`。
+pub(crate) fn list_for_association(
+    conn: &Connection,
+    project_tool_id: &str,
+) -> Result<Vec<Session>, AppError> {
+    let mut statement = conn.prepare(&format!("{SELECT_SQL} WHERE s.project_tool_id = ?1"))?;
+    let rows = statement.query_map([project_tool_id], read_session_row)?;
+    let mut mapped = Vec::new();
+    for row in rows {
+        mapped.push(row?);
+    }
+    Ok(finalize_sessions(mapped))
 }
 
 /// 幂等导入原生会话：已存在同标识记录时原样返回（保留本地显示名，不覆盖）。

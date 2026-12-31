@@ -1,5 +1,6 @@
 use crate::error::AppError;
 use crate::models::Project;
+use crate::path_probe;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 
@@ -15,10 +16,14 @@ const RESERVED_NAMES: &[&str] = &[
 pub(crate) const SELECT_COLUMNS: &str = "id, name, path, created_at, updated_at, last_opened_at, \
      description, is_favorite, default_tool_id";
 
+/// 纯行映射：不做任何文件系统访问。
+///
+/// `path_exists` 先置 `false`，由调用方在收集完结果后用
+/// [`fill_projects_path_exists`] 按去重路径一次性回填。
 pub(crate) fn row_to_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     let path: String = row.get("path")?;
     Ok(Project {
-        path_exists: Path::new(&path).is_dir(),
+        path_exists: false,
         id: row.get("id")?,
         name: row.get("name")?,
         path,
@@ -29,6 +34,17 @@ pub(crate) fn row_to_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Projec
         is_favorite: row.get::<_, i64>("is_favorite")? != 0,
         default_tool_id: row.get("default_tool_id")?,
     })
+}
+
+/// 批量回填 `path_exists`：同一路径只做一次 `is_dir`，语义与逐行判断一致。
+pub(crate) fn fill_projects_path_exists(projects: &mut [Project]) {
+    let probe = path_probe::existing_dirs(projects.iter().map(|project| project.path.as_str()));
+    for project in projects {
+        project.path_exists = probe
+            .get(project.path.as_str())
+            .copied()
+            .unwrap_or(false);
+    }
 }
 
 /// 校验并规范化项目显示名称。
@@ -124,21 +140,25 @@ pub fn list_projects(conn: &Connection, sort: &str) -> Result<Vec<Project>, AppE
     for row in rows {
         projects.push(row?);
     }
+    fill_projects_path_exists(&mut projects);
     Ok(projects)
 }
 
 pub fn get_project(conn: &Connection, id: &str) -> Result<Project, AppError> {
-    conn.query_row(
-        &format!("SELECT {SELECT_COLUMNS} FROM projects WHERE id = ?1"),
-        [id],
-        row_to_project,
-    )
-    .map_err(|error| match error {
-        rusqlite::Error::QueryReturnedNoRows => {
-            AppError::new("PROJECT_NOT_FOUND", "未找到该项目记录。")
-        }
-        other => other.into(),
-    })
+    let mut project = conn
+        .query_row(
+            &format!("SELECT {SELECT_COLUMNS} FROM projects WHERE id = ?1"),
+            [id],
+            row_to_project,
+        )
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => {
+                AppError::new("PROJECT_NOT_FOUND", "未找到该项目记录。")
+            }
+            other => other.into(),
+        })?;
+    fill_projects_path_exists(std::slice::from_mut(&mut project));
+    Ok(project)
 }
 
 fn path_registered(conn: &Connection, path: &str) -> Result<bool, AppError> {

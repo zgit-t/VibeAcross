@@ -11,6 +11,7 @@
 
 use crate::error::AppError;
 use crate::launch::{self, LaunchGuard, LaunchResult, ProcessLauncher};
+use crate::path_probe;
 use crate::projects;
 use crate::tasks;
 use crate::tools::detect::Detector;
@@ -19,7 +20,6 @@ use crate::tools::service as tools;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// 用户可读标签的最大长度。
 const LABEL_MAX: usize = 120;
@@ -119,16 +119,13 @@ pub(crate) const SELECT_SQL: &str = "SELECT w.id, w.project_id, w.tool_id, w.tas
      LEFT JOIN tool_installations t ON t.id = w.tool_id
      LEFT JOIN tasks k ON k.id = w.task_id";
 
-pub(crate) fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceSession> {
-    let project_path: Option<String> = row.get("project_path")?;
+/// 纯行映射：不做任何文件系统访问；`project_path_exists` 由调用方批量回填。
+fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceSession> {
     Ok(WorkspaceSession {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
         project_name: row.get("project_name")?,
-        project_path_exists: project_path
-            .as_deref()
-            .map(|path| Path::new(path).is_dir())
-            .unwrap_or(false),
+        project_path_exists: false,
         tool_id: row.get("tool_id")?,
         tool_name: row.get("tool_name")?,
         task_id: row.get("task_id")?,
@@ -141,6 +138,39 @@ pub(crate) fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Worksp
         last_restore_status: row.get("last_restore_status")?,
         last_restore_error: row.get("last_restore_error")?,
     })
+}
+
+/// 读取一行工作上下文及其所属项目路径（`project_path` 列），供批量回填路径状态。
+pub(crate) fn read_session_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(Option<String>, WorkspaceSession)> {
+    let project_path: Option<String> = row.get("project_path")?;
+    Ok((project_path, row_to_session(row)?))
+}
+
+/// 按去重路径一次性回填 `project_path_exists`，保持输入顺序。
+pub(crate) fn finalize_sessions(
+    rows: Vec<(Option<String>, WorkspaceSession)>,
+) -> Vec<WorkspaceSession> {
+    let probe = path_probe::existing_dirs(
+        rows.iter()
+            .filter_map(|(project_path, _)| project_path.as_deref()),
+    );
+    rows.into_iter()
+        .map(|(project_path, mut session)| {
+            session.project_path_exists = project_path
+                .as_deref()
+                .and_then(|path| probe.get(path).copied())
+                .unwrap_or(false);
+            session
+        })
+        .collect()
+}
+
+fn finalize_session(row: (Option<String>, WorkspaceSession)) -> WorkspaceSession {
+    finalize_sessions(vec![row])
+        .pop()
+        .expect("单行工作上下文映射结果恰好一条")
 }
 
 fn normalize_label(raw: &Option<String>) -> Result<Option<String>, AppError> {
@@ -206,22 +236,28 @@ pub fn list_sessions(conn: &Connection) -> Result<Vec<WorkspaceSession>, AppErro
          ORDER BY w.last_used_at IS NULL ASC, w.last_used_at DESC, w.updated_at DESC, w.id ASC"
     );
     let mut statement = conn.prepare(&sql)?;
-    let rows = statement.query_map([], row_to_session)?;
-    let mut sessions = Vec::new();
+    let rows = statement.query_map([], read_session_row)?;
+    let mut mapped = Vec::new();
     for row in rows {
-        sessions.push(row?);
+        mapped.push(row?);
     }
-    Ok(sessions)
+    Ok(finalize_sessions(mapped))
 }
 
 pub fn get_session(conn: &Connection, id: &str) -> Result<WorkspaceSession, AppError> {
-    conn.query_row(&format!("{SELECT_SQL} WHERE w.id = ?1"), [id], row_to_session)
+    let row = conn
+        .query_row(
+            &format!("{SELECT_SQL} WHERE w.id = ?1"),
+            [id],
+            read_session_row,
+        )
         .map_err(|error| match error {
             rusqlite::Error::QueryReturnedNoRows => {
                 AppError::new("WORKSPACE_NOT_FOUND", "未找到该工作上下文记录。")
             }
             other => other.into(),
-        })
+        })?;
+    Ok(finalize_session(row))
 }
 
 /// 最近一次使用的工作上下文；从未恢复过时取最近更新的记录。
@@ -231,9 +267,10 @@ pub fn last_session(conn: &Connection) -> Result<Option<WorkspaceSession>, AppEr
          ORDER BY w.last_used_at IS NULL ASC, w.last_used_at DESC, w.updated_at DESC, w.id ASC
          LIMIT 1"
     );
-    Ok(conn
-        .query_row(&sql, [], row_to_session)
-        .optional()?)
+    let row = conn
+        .query_row(&sql, [], read_session_row)
+        .optional()?;
+    Ok(row.map(finalize_session))
 }
 
 pub fn create_session(

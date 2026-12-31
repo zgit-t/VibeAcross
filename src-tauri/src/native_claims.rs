@@ -13,6 +13,7 @@
 
 use crate::error::AppError;
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
 
 /// 查询某条原生会话当前被哪个项目身份认领。
 pub fn owner_project(
@@ -90,6 +91,52 @@ pub fn claim(
             Ok(owner_project(conn, tool_id, native_session_id)?.as_deref() == Some(project_id))
         }
     }
+}
+
+/// 批量预取某工具下全部已登记的归属（`native_session_id → project_id`）。
+///
+/// 供原生会话同步在单个事务内一次读出，避免逐条查询 claims。
+pub(crate) fn owners_for_tool(
+    conn: &Connection,
+    tool_id: &str,
+) -> Result<HashMap<String, String>, AppError> {
+    let mut statement = conn.prepare(
+        "SELECT native_session_id, project_id FROM native_session_claims WHERE tool_id = ?1",
+    )?;
+    let rows = statement.query_map([tool_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut owners = HashMap::new();
+    for row in rows {
+        let (native_session_id, project_id) = row?;
+        owners.insert(native_session_id, project_id);
+    }
+    Ok(owners)
+}
+
+/// 批量登记尚未存在的归属。
+///
+/// 语义与 [`claim`] 一致：已存在的记录保持不变（不夺取其它项目身份的归属），
+/// 仅对表中缺失的标识插入；调用方负责在事务内调用。
+pub(crate) fn claim_many(
+    conn: &Connection,
+    tool_id: &str,
+    project_id: &str,
+    native_session_ids: &[String],
+) -> Result<(), AppError> {
+    if native_session_ids.is_empty() {
+        return Ok(());
+    }
+    let now = crate::now_iso();
+    let mut statement = conn.prepare(
+        "INSERT OR IGNORE INTO native_session_claims
+            (tool_id, native_session_id, project_id, claimed_at)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for native_session_id in native_session_ids {
+        statement.execute(params![tool_id, native_session_id, project_id, &now])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

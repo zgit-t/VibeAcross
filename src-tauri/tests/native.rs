@@ -728,6 +728,64 @@ fn sync_imports_native_sessions_idempotently() {
 }
 
 #[test]
+fn sync_batches_sessions_and_claims_in_one_transaction() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = make_dir(workspace.path(), "proj");
+    let exe = stub_exe(workspace.path(), "opencode.exe");
+    let detector = StubDetector::new().with_file(&exe);
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let project_id = import_project(&conn, &project_dir);
+    let tool_id = add_tool(&conn, &detector, "opencode", &exe);
+
+    // 第一条合法、第二条标题超长：单事务应整体回滚，不留下部分同步结果或归属登记。
+    let backend = FakeBackend::new();
+    backend.set_list(vec![
+        NativeSessionInfo {
+            native_id: "ses_ok".to_string(),
+            title: Some("正常会话".to_string()),
+            directory: None,
+            created_at: None,
+            updated_at: None,
+        },
+        NativeSessionInfo {
+            native_id: "ses_too_long".to_string(),
+            title: Some("长".repeat(130)),
+            directory: None,
+            created_at: None,
+            updated_at: None,
+        },
+    ]);
+
+    let error = native::sync(&conn, &backend, &detector, &project_id, &tool_id).unwrap_err();
+    assert_eq!(error.code, "SESSION_NAME_TOO_LONG");
+    assert!(
+        sessions::list(&conn, &Default::default()).unwrap().is_empty(),
+        "失败时应整体回滚，不写入部分会话"
+    );
+    assert!(
+        claim_owner(&conn, "opencode", "ses_ok").is_none(),
+        "失败时不应残留归属登记"
+    );
+
+    // 修正后重试：会话与归属一次性写入。
+    backend.set_list(vec![NativeSessionInfo {
+        native_id: "ses_ok".to_string(),
+        title: Some("正常会话".to_string()),
+        directory: None,
+        created_at: None,
+        updated_at: None,
+    }]);
+    let outcome = native::sync(&conn, &backend, &detector, &project_id, &tool_id).unwrap();
+    assert_eq!(outcome.sessions.len(), 1);
+    assert_eq!(outcome.skipped, 0);
+    assert_eq!(
+        claim_owner(&conn, "opencode", "ses_ok").as_deref(),
+        Some(project_id.as_str())
+    );
+}
+
+#[test]
 fn sync_does_not_readopt_sessions_from_removed_same_path_project() {
     let workspace = tempfile::tempdir().unwrap();
     let project_dir = make_dir(workspace.path(), "proj");

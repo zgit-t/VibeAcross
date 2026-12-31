@@ -11,6 +11,7 @@ pub mod migrations;
 pub mod models;
 pub mod native;
 pub mod native_claims;
+mod path_probe;
 pub mod project_tools;
 pub mod projects;
 pub mod search;

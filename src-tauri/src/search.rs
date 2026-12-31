@@ -8,11 +8,10 @@
 //! 已删除或无效关联的记录不会被当作有效结果：任务通过 `JOIN projects` 排除孤儿；
 //! 工作上下文要求所属项目仍然存在。每类结果都有稳定排序与上限，保证结果可预测。
 
-use std::path::Path;
-
 use rusqlite::{params, Connection};
 
 use crate::error::AppError;
+use crate::path_probe;
 use crate::models::Project;
 use crate::tasks::Task;
 use crate::workspace::WorkspaceSession;
@@ -77,7 +76,9 @@ fn search_projects(
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![pattern, limit], crate::projects::row_to_project)?;
-    collect(rows)
+    let mut projects = collect(rows)?;
+    crate::projects::fill_projects_path_exists(&mut projects);
+    Ok(projects)
 }
 
 fn search_tasks(
@@ -99,13 +100,19 @@ fn search_tasks(
     let rows = stmt.query_map(params![pattern, limit], |row| {
         let task = crate::tasks::row_to_task(row)?;
         let project_path: String = row.get("project_path")?;
-        Ok(TaskSearchResult {
-            task,
-            project_name: row.get("project_name")?,
-            project_path_exists: Path::new(&project_path).is_dir(),
-        })
+        let project_name: String = row.get("project_name")?;
+        Ok((project_path, project_name, task))
     })?;
-    collect(rows)
+    let raw = collect(rows)?;
+    let probe = path_probe::existing_dirs(raw.iter().map(|(path, _, _)| path.as_str()));
+    Ok(raw
+        .into_iter()
+        .map(|(project_path, project_name, task)| TaskSearchResult {
+            task,
+            project_name,
+            project_path_exists: probe.get(project_path.as_str()).copied().unwrap_or(false),
+        })
+        .collect())
 }
 
 fn search_sessions(
@@ -126,8 +133,9 @@ fn search_sessions(
         crate::workspace::SELECT_SQL
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![pattern, limit], crate::workspace::row_to_session)?;
-    collect(rows)
+    let rows = stmt.query_map(params![pattern, limit], crate::workspace::read_session_row)?;
+    let raw = collect(rows)?;
+    Ok(crate::workspace::finalize_sessions(raw))
 }
 
 fn collect<T, F>(rows: rusqlite::MappedRows<'_, F>) -> Result<Vec<T>, AppError>
