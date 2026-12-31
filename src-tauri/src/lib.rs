@@ -53,10 +53,14 @@ fn app_info() -> AppInfo {
     }
 }
 
-/// 使用系统默认程序打开一个 http/https 链接（协议由后端校验）。
+/// 使用系统默认程序打开一个 http/https 链接（协议由后端校验；在阻塞线程池执行）。
 #[tauri::command]
-fn open_external_url(url: String) -> Result<(), error::AppError> {
-    shell::open_url(&url)
+async fn open_external_url(url: String) -> Result<(), error::AppError> {
+    tauri::async_runtime::spawn_blocking(move || shell::open_url(&url))
+        .await
+        .map_err(|error| {
+            error::AppError::new("TASK_JOIN_FAILED", format!("后台任务执行失败：{error}"))
+        })?
 }
 
 /// 初始化数据库：数据目录位于系统应用数据目录下，绝不写入源码或安装目录。

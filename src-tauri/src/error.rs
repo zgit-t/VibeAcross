@@ -9,6 +9,9 @@ use serde::Serialize;
 pub struct AppError {
     pub code: String,
     pub message: String,
+    /// 可选的结构化补充信息（如冲突资源类型与 id）；无补充信息时不参与序列化。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
 }
 
 impl AppError {
@@ -16,7 +19,26 @@ impl AppError {
         Self {
             code: code.into(),
             message: message.into(),
+            details: None,
         }
+    }
+
+    /// 附加结构化补充信息（链式调用）。
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
+    }
+
+    /// 锁外操作写回时发现基线已过期：不覆盖新值，返回 `CONFLICT_STALE`。
+    pub fn conflict(resource: &str, id: &str) -> Self {
+        Self::new(
+            "CONFLICT_STALE",
+            format!("数据在操作期间已被其它操作修改（{resource}：{id}），本次未覆盖新内容，请刷新后重试。"),
+        )
+        .with_details(serde_json::json!({
+            "resource": resource,
+            "id": id,
+        }))
     }
 }
 

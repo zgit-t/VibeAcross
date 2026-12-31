@@ -17,7 +17,7 @@ use crate::path_probe;
 use crate::project_tools;
 use crate::projects;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -174,7 +174,7 @@ fn finalize_session(row: (Option<String>, Session)) -> Session {
         .expect("单行会话映射结果恰好一条")
 }
 
-fn validate_display_name(raw: &str) -> Result<String, AppError> {
+pub(crate) fn validate_display_name(raw: &str) -> Result<String, AppError> {
     let name = raw.trim();
     if name.is_empty() {
         return Err(AppError::new(
@@ -234,6 +234,14 @@ fn resolve_working_directory(
         ));
     }
     Ok(Some(dir))
+}
+
+/// 仅判断会话记录是否存在（纯数据库，不做路径检查）。
+pub(crate) fn exists(conn: &Connection, id: &str) -> Result<bool, AppError> {
+    Ok(conn
+        .query_row("SELECT 1 FROM sessions WHERE id = ?1", [id], |_| Ok(()))
+        .optional()?
+        .is_some())
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Session, AppError> {

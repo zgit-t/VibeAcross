@@ -504,6 +504,50 @@ fn remove_project_with_folder_does_not_touch_other_projects() {
 }
 
 #[test]
+fn remove_project_commit_rejects_stale_baseline_without_deleting_record() {
+    let workspace = temp_dir();
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let project =
+        projects::create_project(&conn, "Stale", &workspace.path().to_string_lossy()).unwrap();
+
+    let plan = projects::prepare_remove_project(&conn, &project.id, true).unwrap();
+    projects::execute_remove_project(&plan).unwrap();
+    // 模拟锁外删除目录期间，另一操作修改了项目记录（updated_at 基线变化）。
+    conn.execute(
+        "UPDATE projects SET updated_at = '2099-01-01T00:00:00.000Z', description = '并发修改' WHERE id = ?1",
+        [&project.id],
+    )
+    .unwrap();
+
+    let error = projects::commit_remove_project(&conn, &plan).unwrap_err();
+    assert_eq!(error.code, "CONFLICT_STALE");
+    assert_eq!(
+        error.details.as_ref().and_then(|value| value.get("resource")).and_then(|value| value.as_str()),
+        Some("project")
+    );
+    let kept = projects::get_project(&conn, &project.id).unwrap();
+    assert_eq!(kept.description.as_deref(), Some("并发修改"), "不得覆盖并发修改");
+}
+
+#[test]
+fn remove_project_commit_is_idempotent_when_record_already_gone() {
+    let workspace = temp_dir();
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let project =
+        projects::create_project(&conn, "Gone", &workspace.path().to_string_lossy()).unwrap();
+    let project_dir = PathBuf::from(&project.path);
+
+    let plan = projects::prepare_remove_project(&conn, &project.id, true).unwrap();
+    // 模拟锁外期间记录已被其它操作移除；目录仍存在，由本流程删除。
+    projects::remove_project(&conn, &project.id).unwrap();
+    projects::execute_remove_project(&plan).unwrap();
+    assert!(!project_dir.exists(), "目录应由删除流程清理");
+    projects::commit_remove_project(&conn, &plan).unwrap();
+}
+
+#[test]
 fn delete_project_dir_rejects_unsafe_paths() {
     assert_eq!(
         projects::delete_project_dir("").unwrap_err().code,

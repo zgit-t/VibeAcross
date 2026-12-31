@@ -269,7 +269,18 @@ pub struct LaunchResult {
     /// 普通的「打开项目」启动不注入任何会话参数，为 `false`，界面据此如实告知
     /// 用户需在工具内手动继续，避免把「进程已创建」误当作「任务已初始化」。
     pub context_initialized: bool,
+    /// 进程已成功创建、但写回时发现关联记录已被删除等非致命情况的提示码
+    /// （如 `PROJECT_GONE` / `SESSION_GONE` / `WORKSPACE_GONE`）；没有异常时不序列化。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
+
+/// 写回时发现项目已被删除的提示码。
+pub const WARNING_PROJECT_GONE: &str = "PROJECT_GONE";
+/// 写回时发现原生会话记录已被删除的提示码。
+pub const WARNING_SESSION_GONE: &str = "SESSION_GONE";
+/// 写回时发现工作上下文记录已被删除的提示码。
+pub const WARNING_WORKSPACE_GONE: &str = "WORKSPACE_GONE";
 
 /// 为项目设置默认开发工具；`tool_id` 为 None 时清除关联。
 ///
@@ -322,33 +333,31 @@ pub fn clear_tool_references(conn: &Connection, tool_id: &str) -> Result<usize, 
     Ok(affected)
 }
 
-/// 在指定项目目录中启动工具。
-///
-/// `tool_id` 显式指定时用于本次启动并记为项目默认；为 None 时使用项目已保存的默认工具。
-pub fn launch(
-    conn: &Connection,
-    launcher: &dyn ProcessLauncher,
-    guard: &LaunchGuard,
-    project_id: &str,
-    tool_id: Option<&str>,
-    detector: &dyn Detector,
-) -> Result<LaunchResult, AppError> {
-    launch_with_args(conn, launcher, guard, project_id, tool_id, &[], detector)
+/// 启动计划：锁内准备阶段产出，执行阶段不持有数据库连接。
+pub struct LaunchPlan {
+    pub project_id: String,
+    pub project_name: String,
+    pub target_tool_id: String,
+    pub tool_name: String,
+    pub method: LaunchMethod,
+    pub working_dir: String,
+    pub args: Vec<String>,
+    pub spec: LaunchSpec,
+    pub explicit_tool: bool,
+    pub context_initialized: bool,
+    baseline_updated_at: String,
+    debounce_key: String,
 }
 
-/// 在指定项目目录中启动工具，并附加受控的额外参数（如恢复某个原生会话）。
+/// 启动准备（锁内）：完成全部数据库读取与参数/路径校验，构造启动规格与基线签名。
 ///
-/// `extra_args` 只能由后端内部根据已校验的数据构造（例如 `["--session", <id>]`），
-/// 绝不允许来自前端的任意命令或参数。
-pub fn launch_with_args(
+/// 不做任何进程创建；返回的计划可交给 [`execute_launch`] 在锁外执行。
+pub fn prepare_launch(
     conn: &Connection,
-    launcher: &dyn ProcessLauncher,
-    guard: &LaunchGuard,
     project_id: &str,
     tool_id: Option<&str>,
     extra_args: &[String],
-    _detector: &dyn Detector,
-) -> Result<LaunchResult, AppError> {
+) -> Result<LaunchPlan, AppError> {
     let project = projects::get_project(conn, project_id)?;
 
     let explicit = tool_id
@@ -476,12 +485,6 @@ pub fn launch_with_args(
     } else {
         format!("{project_id}:{target_id}:{}", extra_args.join(" "))
     };
-    if !guard.allow(&key) {
-        return Err(AppError::new(
-            "LAUNCH_DUPLICATE",
-            "该项目刚刚已启动同一个工具，请稍候再试。",
-        ));
-    }
 
     let spec = LaunchSpec {
         executable: executable_path,
@@ -491,31 +494,112 @@ pub fn launch_with_args(
         target,
     };
 
-    let pid = match launcher.launch(&spec) {
-        Ok(pid) => pid,
-        Err(error) => {
-            guard.forget(&key);
-            return Err(AppError::new("LAUNCH_FAILED", error.message));
-        }
-    };
+    Ok(LaunchPlan {
+        project_id: project.id,
+        project_name: project.name,
+        target_tool_id: target_id,
+        tool_name: entry.name.clone(),
+        method,
+        working_dir: project.path,
+        args,
+        spec,
+        explicit_tool: explicit.is_some(),
+        context_initialized: !extra_args.is_empty(),
+        baseline_updated_at: project.updated_at,
+        debounce_key: key,
+    })
+}
 
-    // 显式指定了工具时记入项目默认，方便下次一键启动。
-    if explicit.is_some() && project.default_tool_id.as_deref() != Some(target_id.as_str()) {
-        let _ = projects::set_default_tool(conn, project_id, Some(&target_id));
+/// 启动执行（无锁）：防抖检查并创建进程，不访问数据库。
+pub fn execute_launch(
+    plan: &LaunchPlan,
+    launcher: &dyn ProcessLauncher,
+    guard: &LaunchGuard,
+) -> Result<u32, AppError> {
+    if !guard.allow(&plan.debounce_key) {
+        return Err(AppError::new(
+            "LAUNCH_DUPLICATE",
+            "该项目刚刚已启动同一个工具，请稍候再试。",
+        ));
+    }
+
+    match launcher.launch(&plan.spec) {
+        Ok(pid) => Ok(pid),
+        Err(error) => {
+            guard.forget(&plan.debounce_key);
+            Err(AppError::new("LAUNCH_FAILED", error.message))
+        }
+    }
+}
+
+/// 启动写回（锁内）：进程创建成功后写入默认工具与最近打开时间。
+///
+/// 写回前重新读取项目：项目已被删除时不报错（进程已创建），返回带
+/// `warning: PROJECT_GONE` 的结果；项目基线已被其它操作修改时跳过默认工具改写，
+/// 不覆盖并发修改。
+pub fn commit_launch(
+    conn: &Connection,
+    plan: &LaunchPlan,
+    pid: u32,
+) -> Result<LaunchResult, AppError> {
+    let mut warning = None;
+    match projects::write_baseline(conn, &plan.project_id)? {
+        None => warning = Some(WARNING_PROJECT_GONE.to_string()),
+        Some((updated_at, default_tool)) => {
+            if plan.explicit_tool
+                && updated_at == plan.baseline_updated_at
+                && default_tool.as_deref() != Some(plan.target_tool_id.as_str())
+            {
+                let _ = projects::set_default_tool(conn, &plan.project_id, Some(&plan.target_tool_id));
+            }
+            let _ = projects::touch_opened(conn, &plan.project_id);
+        }
     }
 
     Ok(LaunchResult {
-        project_id: project.id,
-        project_name: project.name,
-        tool_id: target_id,
-        tool_name: entry.name.clone(),
+        project_id: plan.project_id.clone(),
+        project_name: plan.project_name.clone(),
+        tool_id: plan.target_tool_id.clone(),
+        tool_name: plan.tool_name.clone(),
         pid,
-        method,
-        working_dir: project.path.clone(),
-        arguments: args,
-        // 附加了会话 / 上下文参数时，本次启动同时恢复了一个原生会话。
-        context_initialized: !extra_args.is_empty(),
+        method: plan.method,
+        working_dir: plan.working_dir.clone(),
+        arguments: plan.args.clone(),
+        context_initialized: plan.context_initialized,
+        warning,
     })
+}
+
+/// 在指定项目目录中启动工具。
+///
+/// `tool_id` 显式指定时用于本次启动并记为项目默认；为 None 时使用项目已保存的默认工具。
+pub fn launch(
+    conn: &Connection,
+    launcher: &dyn ProcessLauncher,
+    guard: &LaunchGuard,
+    project_id: &str,
+    tool_id: Option<&str>,
+    _detector: &dyn Detector,
+) -> Result<LaunchResult, AppError> {
+    launch_with_args(conn, launcher, guard, project_id, tool_id, &[], _detector)
+}
+
+/// 在指定项目目录中启动工具，并附加受控的额外参数（如恢复某个原生会话）。
+///
+/// 同一连接上的三段式包装：`prepare_launch` → `execute_launch` → `commit_launch`。
+/// 需要锁外执行时由调用方分三次获取连接后分别调用这三个函数。
+pub fn launch_with_args(
+    conn: &Connection,
+    launcher: &dyn ProcessLauncher,
+    guard: &LaunchGuard,
+    project_id: &str,
+    tool_id: Option<&str>,
+    extra_args: &[String],
+    _detector: &dyn Detector,
+) -> Result<LaunchResult, AppError> {
+    let plan = prepare_launch(conn, project_id, tool_id, extra_args)?;
+    let pid = execute_launch(&plan, launcher, guard)?;
+    commit_launch(conn, &plan, pid)
 }
 
 #[cfg(test)]

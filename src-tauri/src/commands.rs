@@ -9,8 +9,8 @@ use crate::models::{
     Project, StorageInfo,
 };
 use crate::native::{
-    self, DeleteOutcome, DeleteScope, NativeCreateInput, NativeCreateOutcome, NativeSessionInfo,
-    RenameOutcome, SessionCapabilities, SystemNativeBackend,
+    self, DeleteOutcome, DeleteScope, NativeBackend, NativeCreateInput, NativeCreateOutcome,
+    NativeSessionInfo, RenameOutcome, SessionCapabilities, SystemNativeBackend,
 };
 use crate::project_tools::{self, ProjectTool, ProjectToolInput};
 use crate::search::{self, SearchResults};
@@ -24,7 +24,23 @@ use crate::{projects, settings};
 use std::path::Path;
 use tauri::{Manager, State};
 
-#[tauri::command]
+/// 后台（`spawn_blocking`）任务异常终止（如 panic）时的统一错误。
+fn join_error(error: tauri::Error) -> AppError {
+    AppError::new("TASK_JOIN_FAILED", format!("后台任务执行失败：{error}"))
+}
+
+// ---------------------------------------------------------------------------
+// 执行模型分级（B1）：
+//  - A 类（纯数据库 / 短文件元数据）：函数体保持同步，标记 `#[tauri::command(async)]`
+//    在独立阻塞线程池执行，释放主线程；不拆锁、不做锁外重构。
+//  - B 类（外部进程 / HTTP / 目录扫描 / 磁盘替换）：`async fn` + `spawn_blocking`；
+//    有写回的命令按 `prepare（锁内）→ execute（无锁）→ commit（锁内）` 三段执行，
+//    写回前比对基线，过期返回 `CONFLICT_STALE` 且不覆盖新值。
+// ---------------------------------------------------------------------------
+
+// ------------------------------ A 类命令 ------------------------------
+
+#[tauri::command(async)]
 pub fn get_workspace_snapshot(
     window: tauri::WebviewWindow,
     db: State<Database>,
@@ -35,19 +51,19 @@ pub fn get_workspace_snapshot(
     crate::snapshot::get_snapshot(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_projects(db: State<Database>, sort: Option<String>) -> Result<Vec<Project>, AppError> {
     let conn = db.conn()?;
     projects::list_projects(&conn, sort.as_deref().unwrap_or("recent"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_project(db: State<Database>, id: String) -> Result<Project, AppError> {
     let conn = db.conn()?;
     projects::get_project(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_project(
     db: State<Database>,
     input: CreateProjectInput,
@@ -56,7 +72,7 @@ pub fn create_project(
     projects::create_project(&conn, &input.name, &input.location)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_project(
     db: State<Database>,
     input: ImportProjectInput,
@@ -65,13 +81,13 @@ pub fn import_project(
     projects::import_project(&conn, &input.path, input.name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_project(db: State<Database>, id: String, name: String) -> Result<Project, AppError> {
     let conn = db.conn()?;
     projects::rename_project(&conn, &id, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_project_description(
     db: State<Database>,
     id: String,
@@ -81,7 +97,7 @@ pub fn update_project_description(
     projects::update_description(&conn, &id, description)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_project_favorite(
     db: State<Database>,
     id: String,
@@ -91,13 +107,13 @@ pub fn set_project_favorite(
     projects::set_favorite(&conn, &id, is_favorite)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn touch_project_opened(db: State<Database>, id: String) -> Result<Project, AppError> {
     let conn = db.conn()?;
     projects::touch_opened(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn relocate_project(
     db: State<Database>,
     id: String,
@@ -107,43 +123,7 @@ pub fn relocate_project(
     projects::relocate_project(&conn, &id, &path)
 }
 
-#[tauri::command]
-pub fn remove_project(
-    db: State<Database>,
-    id: String,
-    delete_folder: Option<bool>,
-) -> Result<(), AppError> {
-    let conn = db.conn()?;
-    let delete_dir = delete_folder.unwrap_or(false);
-    projects::remove_project_with_scope(&conn, &id, delete_dir)?;
-    Ok(())
-}
-
-/// 按需检查一个项目的健康状态（项目路径健康与默认工具启动能力分开返回）。
-#[tauri::command]
-pub fn check_project_health(
-    db: State<Database>,
-    project_id: String,
-    revalidate: Option<bool>,
-) -> Result<ProjectHealth, AppError> {
-    let conn = db.conn()?;
-    health::project_health(
-        &conn,
-        &project_id,
-        &SystemDetector::new(),
-        revalidate.unwrap_or(false),
-    )
-}
-
-/// 在系统文件管理器中打开项目目录（仅接受项目 id，路径由后端读取并校验）。
-#[tauri::command]
-pub fn open_project_dir(db: State<Database>, id: String) -> Result<(), AppError> {
-    let conn = db.conn()?;
-    let project = projects::get_project(&conn, &id)?;
-    shell::open_directory(Path::new(&project.path))
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_project_tool(
     db: State<Database>,
     project_id: String,
@@ -158,32 +138,13 @@ pub fn set_project_tool(
     )
 }
 
-#[tauri::command]
-pub fn launch_project(
-    db: State<Database>,
-    launcher: State<SystemLauncher>,
-    guard: State<LaunchGuard>,
-    project_id: String,
-    tool_id: Option<String>,
-) -> Result<LaunchResult, AppError> {
-    let conn = db.conn()?;
-    launch::launch(
-        &conn,
-        &*launcher,
-        &guard,
-        &project_id,
-        tool_id.as_deref(),
-        &SystemDetector::new(),
-    )
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_settings(db: State<Database>) -> Result<AppSettings, AppError> {
     let conn = db.conn()?;
     settings::get_settings(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_settings(
     db: State<Database>,
     settings_input: AppSettings,
@@ -192,7 +153,7 @@ pub fn update_settings(
     settings::update_settings(&conn, settings_input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_storage_info(app: tauri::AppHandle, db: State<Database>) -> Result<StorageInfo, AppError> {
     let app_data_dir = app
         .path()
@@ -212,30 +173,7 @@ pub fn suggested_backup_file_name() -> String {
     crate::backup::suggested_file_name()
 }
 
-/// 创建一致性备份到用户选择的位置；目标已存在时需 `overwrite` 明确覆盖。
-#[tauri::command]
-pub fn create_backup(
-    db: State<Database>,
-    target_path: String,
-    overwrite: Option<bool>,
-) -> Result<BackupInfo, AppError> {
-    db.create_backup(Path::new(&target_path), overwrite.unwrap_or(false))
-}
-
-/// 只读校验一个备份文件，返回其版本与数据规模（不改动任何数据）。
-#[tauri::command]
-pub fn inspect_backup(path: String) -> Result<BackupInfo, AppError> {
-    crate::backup::inspect_backup_file(Path::new(&path))
-}
-
-/// 从所选备份文件受控恢复；恢复前会自动创建保护性备份。
-#[tauri::command]
-pub fn restore_backup(db: State<Database>, source_path: String) -> Result<RestoreInfo, AppError> {
-    db.restore_from(Path::new(&source_path))
-}
-
-/// 诊断日志文件的当前状态（本地临时目录，便于复现问题时导出给开发者）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_diagnostics_info() -> DiagnosticsInfo {
     let state = crate::native::diagnostics::log_state();
     DiagnosticsInfo {
@@ -245,100 +183,19 @@ pub fn get_diagnostics_info() -> DiagnosticsInfo {
     }
 }
 
-/// 读取诊断日志正文，供设置页在应用内查看（最多返回末尾 256 KB）。
-#[tauri::command]
-pub fn get_diagnostics_content() -> DiagnosticsContent {
-    const LIMIT: usize = 256 * 1024;
-    let log = crate::native::diagnostics::read_tail(LIMIT);
-    DiagnosticsContent {
-        path: log.path.to_string_lossy().into_owned(),
-        content: log.content,
-        truncated: log.truncated,
-        size_bytes: log.size_bytes,
-    }
-}
-
-/// 清空诊断日志（幂等）；返回清空后的状态。
-#[tauri::command]
-pub fn clear_diagnostics() -> Result<DiagnosticsInfo, AppError> {
-    crate::native::diagnostics::clear()?;
-    let state = crate::native::diagnostics::log_state();
-    Ok(DiagnosticsInfo {
-        path: state.path.to_string_lossy().into_owned(),
-        exists: state.exists,
-        size_bytes: state.size_bytes,
-    })
-}
-
-/// 在系统文件管理器中定位诊断日志文件。
-#[tauri::command]
-pub fn open_diagnostics_location() -> Result<(), AppError> {
-    crate::shell::reveal_in_explorer(&crate::native::diagnostics::log_path())
-}
-
 /// 建议的诊断日志导出文件名，供前端「另存为」对话框默认使用。
 #[tauri::command]
 pub fn suggested_diagnostics_file_name() -> String {
     crate::native::diagnostics::suggested_file_name()
 }
 
-/// 导出诊断日志到用户选择的位置；目标已存在时需 `overwrite` 明确覆盖。
-#[tauri::command]
-pub fn export_diagnostics(
-    target_path: String,
-    overwrite: Option<bool>,
-) -> Result<DiagnosticsInfo, AppError> {
-    let size = crate::native::diagnostics::export_to(
-        Path::new(&target_path),
-        overwrite.unwrap_or(false),
-    )?;
-    Ok(DiagnosticsInfo {
-        path: target_path,
-        exists: true,
-        size_bytes: size,
-    })
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_tools(db: State<Database>) -> Result<ToolState, AppError> {
     let conn = db.conn()?;
     tools::tool_state(&conn)
 }
 
-#[tauri::command]
-pub fn detect_tools(db: State<Database>, tool_id: Option<String>) -> Result<ToolState, AppError> {
-    let conn = db.conn()?;
-    tools::detect_tools(&conn, &SystemDetector::new(), tool_id.as_deref())
-}
-
-/// 仅重新校验一条已保存的配置，不触发全量自动检测（不会产生重复条目）。
-#[tauri::command]
-pub fn revalidate_tool(db: State<Database>, id: String) -> Result<ToolState, AppError> {
-    let conn = db.conn()?;
-    tools::revalidate_tool(&conn, &SystemDetector::new(), &id)
-}
-
-#[tauri::command]
-pub fn add_tool(db: State<Database>, input: ToolConfigInput) -> Result<ToolState, AppError> {
-    let conn = db.conn()?;
-    let detector = SystemDetector::new();
-    tools::add_tool(&conn, &detector, input)?;
-    tools::tool_state(&conn)
-}
-
-#[tauri::command]
-pub fn update_tool(
-    db: State<Database>,
-    id: String,
-    input: ToolConfigInput,
-) -> Result<ToolState, AppError> {
-    let conn = db.conn()?;
-    let detector = SystemDetector::new();
-    tools::update_tool(&conn, &detector, &id, input)?;
-    tools::tool_state(&conn)
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_tool(db: State<Database>, id: String) -> Result<ToolState, AppError> {
     let conn = db.conn()?;
     tools::remove_tool(&conn, &id)?;
@@ -347,43 +204,38 @@ pub fn remove_tool(db: State<Database>, id: String) -> Result<ToolState, AppErro
     tools::tool_state(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_default_tool(db: State<Database>, id: Option<String>) -> Result<ToolState, AppError> {
     let conn = db.conn()?;
     tools::set_default_tool(&conn, id.as_deref())?;
     tools::tool_state(&conn)
 }
 
-#[tauri::command]
-pub fn resolve_tool_command(command: String) -> Option<String> {
-    tools::resolve_command(&SystemDetector::new(), &command)
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_tasks(db: State<Database>, query: Option<TaskQuery>) -> Result<Vec<Task>, AppError> {
     let conn = db.conn()?;
     tasks::list_tasks(&conn, &query.unwrap_or_default())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_task(db: State<Database>, id: String) -> Result<Task, AppError> {
     let conn = db.conn()?;
     tasks::get_task(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_task(db: State<Database>, input: TaskInput) -> Result<Task, AppError> {
     let conn = db.conn()?;
     tasks::create_task(&conn, input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_task(db: State<Database>, id: String, input: TaskInput) -> Result<Task, AppError> {
     let conn = db.conn()?;
     tasks::update_task(&conn, &id, input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_task_status(
     db: State<Database>,
     id: String,
@@ -393,20 +245,20 @@ pub fn set_task_status(
     tasks::set_task_status(&conn, &id, status)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_task(db: State<Database>, id: String) -> Result<(), AppError> {
     let conn = db.conn()?;
     tasks::delete_task(&conn, &id)?;
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn task_stats(db: State<Database>) -> Result<TaskStats, AppError> {
     let conn = db.conn()?;
     tasks::task_stats(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn global_search(
     db: State<Database>,
     query: String,
@@ -416,19 +268,19 @@ pub fn global_search(
     search::global_search(&conn, &query, limit)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_workspace_sessions(db: State<Database>) -> Result<Vec<WorkspaceSession>, AppError> {
     let conn = db.conn()?;
     workspace::list_sessions(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn last_workspace_session(db: State<Database>) -> Result<Option<WorkspaceSession>, AppError> {
     let conn = db.conn()?;
     workspace::last_session(&conn)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_workspace_session(
     db: State<Database>,
     input: WorkspaceSessionInput,
@@ -437,7 +289,7 @@ pub fn create_workspace_session(
     workspace::create_session(&conn, &SystemDetector::new(), input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_workspace_session(
     db: State<Database>,
     id: String,
@@ -447,43 +299,22 @@ pub fn update_workspace_session(
     workspace::update_session(&conn, &SystemDetector::new(), &id, input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_workspace_session(db: State<Database>, id: String) -> Result<(), AppError> {
     let conn = db.conn()?;
     workspace::delete_session(&conn, &id)?;
     Ok(())
 }
 
-/// 恢复工作上下文：重新启动所选工具并打开项目目录（复用 Phase 5 启动逻辑）。
-#[tauri::command]
-pub fn restore_workspace_session(
-    db: State<Database>,
-    launcher: State<SystemLauncher>,
-    guard: State<LaunchGuard>,
-    id: String,
-    tool_id: Option<String>,
-) -> Result<LaunchResult, AppError> {
-    let conn = db.conn()?;
-    workspace::restore_session(
-        &conn,
-        &*launcher,
-        &guard,
-        &SystemDetector::new(),
-        &id,
-        tool_id.as_deref(),
-    )
-    .map(|outcome| outcome.launch)
-}
-
 /// 某个项目关联的全部开发工具。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_project_tools(db: State<Database>, project_id: String) -> Result<Vec<ProjectTool>, AppError> {
     let conn = db.conn()?;
     project_tools::list_for_project(&conn, &project_id)
 }
 
 /// 某款工具关联的全部项目。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_projects_for_tool(db: State<Database>, tool_id: String) -> Result<Vec<ProjectTool>, AppError> {
     let conn = db.conn()?;
     project_tools::list_for_tool(&conn, &tool_id)
@@ -492,7 +323,7 @@ pub fn list_projects_for_tool(db: State<Database>, tool_id: String) -> Result<Ve
 /// 建立（或返回已存在的）项目 × 工具关联。
 ///
 /// 关联某款工具即让它成为该项目的当前工具：用户刚选中的工具就是接下来要用的工具。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_project_tool(db: State<Database>, input: ProjectToolInput) -> Result<ProjectTool, AppError> {
     let conn = db.conn()?;
     let association = project_tools::ensure(&conn, &input.project_id, &input.tool_id)?;
@@ -501,32 +332,32 @@ pub fn add_project_tool(db: State<Database>, input: ProjectToolInput) -> Result<
 }
 
 /// 删除一条项目 × 工具关联；其下的会话记录随之删除。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_project_tool(db: State<Database>, id: String) -> Result<(), AppError> {
     let conn = db.conn()?;
     project_tools::remove(&conn, &id)
 }
 
 /// 查询会话列表（可按项目 / 工具 / 状态过滤）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_sessions(db: State<Database>, query: Option<SessionQuery>) -> Result<Vec<Session>, AppError> {
     let conn = db.conn()?;
     sessions::list(&conn, &query.unwrap_or_default())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_session(db: State<Database>, id: String) -> Result<Session, AppError> {
     let conn = db.conn()?;
     sessions::get(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_session(db: State<Database>, input: SessionInput) -> Result<Session, AppError> {
     let conn = db.conn()?;
     sessions::create(&conn, input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_session(
     db: State<Database>,
     id: String,
@@ -536,7 +367,7 @@ pub fn rename_session(
     sessions::rename(&conn, &id, &display_name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_session_status(
     db: State<Database>,
     id: String,
@@ -546,17 +377,331 @@ pub fn set_session_status(
     sessions::set_status(&conn, &id, status)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn touch_session(db: State<Database>, id: String) -> Result<Session, AppError> {
     let conn = db.conn()?;
     sessions::touch(&conn, &id)
 }
 
 /// 旧版仅本地删除兼容函数；不注册为 IPC，前端必须使用带明确范围的命令。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_session(db: State<Database>, id: String) -> Result<(), AppError> {
     let conn = db.conn()?;
     sessions::delete(&conn, &id)
+}
+
+/// 某款工具的原生会话能力矩阵（支持 / 不支持 / 尚未核实）。
+#[tauri::command(async)]
+pub fn session_capabilities(tool_id: String) -> Result<SessionCapabilities, AppError> {
+    Ok(native::capabilities_for(&tool_id))
+}
+
+// ------------------------------ B 类命令 ------------------------------
+
+/// 按需检查一个项目的健康状态（项目路径健康与默认工具启动能力分开返回）。
+#[tauri::command]
+pub async fn check_project_health(
+    app: tauri::AppHandle,
+    project_id: String,
+    revalidate: Option<bool>,
+) -> Result<ProjectHealth, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ProjectHealth, AppError> {
+        let db = app.state::<Database>();
+        let conn = db.conn()?;
+        health::project_health(
+            &conn,
+            &project_id,
+            &SystemDetector::new(),
+            revalidate.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 移除项目记录；`delete_folder` 为真时先删磁盘目录再删记录（锁外删除目录）。
+#[tauri::command]
+pub async fn remove_project(
+    app: tauri::AppHandle,
+    id: String,
+    delete_folder: Option<bool>,
+) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), AppError> {
+        let db = app.state::<Database>();
+        let delete_dir = delete_folder.unwrap_or(false);
+        if delete_dir {
+            let plan = {
+                let conn = db.conn()?;
+                projects::prepare_remove_project(&conn, &id, true)?
+            };
+            projects::execute_remove_project(&plan)?;
+            let conn = db.conn()?;
+            projects::commit_remove_project(&conn, &plan)
+        } else {
+            let conn = db.conn()?;
+            projects::remove_project_with_scope(&conn, &id, false)
+        }
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 在系统文件管理器中打开项目目录（仅接受项目 id，路径由后端读取并校验）。
+#[tauri::command]
+pub async fn open_project_dir(app: tauri::AppHandle, id: String) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), AppError> {
+        let path = {
+            let db = app.state::<Database>();
+            let conn = db.conn()?;
+            projects::get_project(&conn, &id)?.path
+        };
+        shell::open_directory(Path::new(&path))
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 在指定项目目录中启动工具（锁外创建进程，成功后锁内写回默认工具与最近打开时间）。
+#[tauri::command]
+pub async fn launch_project(
+    app: tauri::AppHandle,
+    project_id: String,
+    tool_id: Option<String>,
+) -> Result<LaunchResult, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<LaunchResult, AppError> {
+        let db = app.state::<Database>();
+        let launcher = app.state::<SystemLauncher>();
+        let guard = app.state::<LaunchGuard>();
+        let plan = {
+            let conn = db.conn()?;
+            launch::prepare_launch(&conn, &project_id, tool_id.as_deref(), &[])?
+        };
+        let pid = launch::execute_launch(&plan, &*launcher, &guard)?;
+        let conn = db.conn()?;
+        launch::commit_launch(&conn, &plan, pid)
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 创建一致性备份到用户选择的位置；目标已存在时需 `overwrite` 明确覆盖。
+#[tauri::command]
+pub async fn create_backup(
+    app: tauri::AppHandle,
+    target_path: String,
+    overwrite: Option<bool>,
+) -> Result<BackupInfo, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<BackupInfo, AppError> {
+        let db = app.state::<Database>();
+        db.create_backup(Path::new(&target_path), overwrite.unwrap_or(false))
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 只读校验一个备份文件，返回其版本与数据规模（不改动任何数据）。
+#[tauri::command]
+pub async fn inspect_backup(path: String) -> Result<BackupInfo, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::backup::inspect_backup_file(Path::new(&path))
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 从所选备份文件受控恢复；恢复前会自动创建保护性备份。
+#[tauri::command]
+pub async fn restore_backup(
+    app: tauri::AppHandle,
+    source_path: String,
+) -> Result<RestoreInfo, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<RestoreInfo, AppError> {
+        let db = app.state::<Database>();
+        db.restore_from(Path::new(&source_path))
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 读取诊断日志正文，供设置页在应用内查看（最多返回末尾 256 KB）。
+#[tauri::command]
+pub async fn get_diagnostics_content() -> DiagnosticsContent {
+    const LIMIT: usize = 256 * 1024;
+    tauri::async_runtime::spawn_blocking(move || {
+        let log = crate::native::diagnostics::read_tail(LIMIT);
+        DiagnosticsContent {
+            path: log.path.to_string_lossy().into_owned(),
+            content: log.content,
+            truncated: log.truncated,
+            size_bytes: log.size_bytes,
+        }
+    })
+    .await
+    .unwrap_or_else(|_| DiagnosticsContent {
+        path: String::new(),
+        content: String::new(),
+        truncated: false,
+        size_bytes: 0,
+    })
+}
+
+/// 清空诊断日志（幂等）；返回清空后的状态。
+#[tauri::command]
+pub async fn clear_diagnostics() -> Result<DiagnosticsInfo, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<DiagnosticsInfo, AppError> {
+        crate::native::diagnostics::clear()?;
+        let state = crate::native::diagnostics::log_state();
+        Ok(DiagnosticsInfo {
+            path: state.path.to_string_lossy().into_owned(),
+            exists: state.exists,
+            size_bytes: state.size_bytes,
+        })
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 在系统文件管理器中定位诊断日志文件。
+#[tauri::command]
+pub async fn open_diagnostics_location() -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::shell::reveal_in_explorer(&crate::native::diagnostics::log_path())
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 导出诊断日志到用户选择的位置；目标已存在时需 `overwrite` 明确覆盖。
+#[tauri::command]
+pub async fn export_diagnostics(
+    target_path: String,
+    overwrite: Option<bool>,
+) -> Result<DiagnosticsInfo, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<DiagnosticsInfo, AppError> {
+        let size = crate::native::diagnostics::export_to(
+            Path::new(&target_path),
+            overwrite.unwrap_or(false),
+        )?;
+        Ok(DiagnosticsInfo {
+            path: target_path,
+            exists: true,
+            size_bytes: size,
+        })
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+pub async fn detect_tools(
+    app: tauri::AppHandle,
+    tool_id: Option<String>,
+) -> Result<ToolState, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
+        let db = app.state::<Database>();
+        let conn = db.conn()?;
+        tools::detect_tools(&conn, &SystemDetector::new(), tool_id.as_deref())
+    })
+    .await
+    .map_err(join_error)?
+}
+
+/// 仅重新校验一条已保存的配置，不触发全量自动检测（不会产生重复条目）。
+#[tauri::command]
+pub async fn revalidate_tool(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<ToolState, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
+        let db = app.state::<Database>();
+        let conn = db.conn()?;
+        tools::revalidate_tool(&conn, &SystemDetector::new(), &id)
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+pub async fn add_tool(
+    app: tauri::AppHandle,
+    input: ToolConfigInput,
+) -> Result<ToolState, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
+        let db = app.state::<Database>();
+        let conn = db.conn()?;
+        let detector = SystemDetector::new();
+        tools::add_tool(&conn, &detector, input)?;
+        tools::tool_state(&conn)
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+pub async fn update_tool(
+    app: tauri::AppHandle,
+    id: String,
+    input: ToolConfigInput,
+) -> Result<ToolState, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
+        let db = app.state::<Database>();
+        let conn = db.conn()?;
+        let detector = SystemDetector::new();
+        tools::update_tool(&conn, &detector, &id, input)?;
+        tools::tool_state(&conn)
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+pub async fn resolve_tool_command(command: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tools::resolve_command(&SystemDetector::new(), &command)
+    })
+    .await
+    .unwrap_or(None)
+}
+
+/// 恢复工作上下文：重新启动所选工具并打开项目目录（锁外启动进程，锁内写回恢复状态）。
+#[tauri::command]
+pub async fn restore_workspace_session(
+    app: tauri::AppHandle,
+    id: String,
+    tool_id: Option<String>,
+) -> Result<LaunchResult, AppError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<LaunchResult, AppError> {
+        let db = app.state::<Database>();
+        let launcher = app.state::<SystemLauncher>();
+        let guard = app.state::<LaunchGuard>();
+        let detector = SystemDetector::new();
+
+        let (plan, launch_plan) = {
+            let conn = db.conn()?;
+            let plan = workspace::prepare_restore(&conn, &detector, &id, tool_id.as_deref())?;
+            match launch::prepare_launch(&conn, &plan.project_id, plan.tool_id.as_deref(), &[]) {
+                Ok(launch_plan) => (plan, launch_plan),
+                Err(error) => {
+                    workspace::record_restore_failure(&conn, &plan.session_id, &error)?;
+                    return Err(error);
+                }
+            }
+        };
+        let pid = match launch::execute_launch(&launch_plan, &*launcher, &guard) {
+            Ok(pid) => pid,
+            Err(error) => {
+                let conn = db.conn()?;
+                workspace::record_restore_failure(&conn, &plan.session_id, &error)?;
+                return Err(error);
+            }
+        };
+        let conn = db.conn()?;
+        let mut result = launch::commit_launch(&conn, &launch_plan, pid)?;
+        workspace::record_restore_success(&conn, &plan, &mut result)?;
+        Ok(result)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 /// 按选定范围删除会话（仅本地 / 仅原生 / 两者）。
@@ -566,114 +711,203 @@ pub fn delete_session(db: State<Database>, id: String) -> Result<(), AppError> {
 /// 删除原生会话再清理本地记录。工具不支持 / 未核实原生删除时如实报错，绝不伪造能力
 /// 或静默降级；原生成功但本地清理失败时返回带诊断原因的部分成功结果，供前端提示重试。
 #[tauri::command]
-pub fn delete_session_scoped(
-    db: State<Database>,
+pub async fn delete_session_scoped(
+    app: tauri::AppHandle,
     id: String,
     scope: DeleteScope,
 ) -> Result<DeleteOutcome, AppError> {
-    let conn = db.conn()?;
-    native::delete_session(
-        &conn,
-        &SystemNativeBackend::new(),
-        &SystemDetector::new(),
-        &id,
-        scope,
-    )
+    tauri::async_runtime::spawn_blocking(move || -> Result<DeleteOutcome, AppError> {
+        let db = app.state::<Database>();
+        let backend = SystemNativeBackend::new();
+        let detector = SystemDetector::new();
+        if scope == DeleteScope::Local {
+            let conn = db.conn()?;
+            return native::delete_session(&conn, &backend, &detector, &id, scope);
+        }
+        let plan = {
+            let conn = db.conn()?;
+            native::prepare_delete(&conn, &detector, &id, scope)?
+        };
+        let native_outcome = native::execute_delete(&plan, &backend)?;
+        let conn = db.conn()?;
+        native::commit_delete(&conn, &plan, native_outcome)
+    })
+    .await
+    .map_err(join_error)?
 }
 
-/// 某款工具的原生会话能力矩阵（支持 / 不支持 / 尚未核实）。
+/// 枚举某项目在某工具下的原生历史会话（只读，不写入记录；锁外读取工具数据源）。
 #[tauri::command]
-pub fn session_capabilities(tool_id: String) -> Result<SessionCapabilities, AppError> {
-    Ok(native::capabilities_for(&tool_id))
-}
-
-/// 枚举某项目在某工具下的原生历史会话（只读，不写入记录）。
-#[tauri::command]
-pub fn list_native_sessions(
-    db: State<Database>,
+pub async fn list_native_sessions(
+    app: tauri::AppHandle,
     project_id: String,
     tool_id: String,
 ) -> Result<Vec<NativeSessionInfo>, AppError> {
-    let conn = db.conn()?;
-    native::list_native(
-        &conn,
-        &SystemNativeBackend::new(),
-        &SystemDetector::new(),
-        &project_id,
-        &tool_id,
-    )
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<NativeSessionInfo>, AppError> {
+        let db = app.state::<Database>();
+        let detector = SystemDetector::new();
+        let plan = {
+            let conn = db.conn()?;
+            native::prepare_list(&conn, &detector, &project_id, &tool_id)?
+        };
+        let backend = SystemNativeBackend::new();
+        let listing = native::execute_list(&plan, &backend)?;
+        Ok(listing.items)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 /// 将工具中的原生会话导入本地记录（幂等）；返回数据源状态与同步后的本地会话列表。
 #[tauri::command]
-pub fn sync_native_sessions(
-    db: State<Database>,
+pub async fn sync_native_sessions(
+    app: tauri::AppHandle,
     project_id: String,
     tool_id: String,
 ) -> Result<native::SyncOutcome, AppError> {
-    let conn = db.conn()?;
-    native::sync(
-        &conn,
-        &SystemNativeBackend::new(),
-        &SystemDetector::new(),
-        &project_id,
-        &tool_id,
-    )
+    tauri::async_runtime::spawn_blocking(move || -> Result<native::SyncOutcome, AppError> {
+        let db = app.state::<Database>();
+        let detector = SystemDetector::new();
+        let plan = {
+            let conn = db.conn()?;
+            native::prepare_sync(&conn, &detector, &project_id, &tool_id)?
+        };
+        let backend = SystemNativeBackend::new();
+        let listing = native::execute_sync(&plan, &backend)?;
+        let conn = db.conn()?;
+        native::commit_sync(&conn, &plan, listing)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 /// 在指定项目目录下创建真实原生会话，并（默认）立即在工具中打开。
 #[tauri::command]
-pub fn create_native_session(
-    db: State<Database>,
-    launcher: State<SystemLauncher>,
-    guard: State<LaunchGuard>,
+pub async fn create_native_session(
+    app: tauri::AppHandle,
     input: NativeCreateInput,
 ) -> Result<NativeCreateOutcome, AppError> {
-    let conn = db.conn()?;
-    native::create(
-        &conn,
-        &SystemNativeBackend::new(),
-        &*launcher,
-        &guard,
-        &SystemDetector::new(),
-        input,
-    )
+    tauri::async_runtime::spawn_blocking(move || -> Result<NativeCreateOutcome, AppError> {
+        let db = app.state::<Database>();
+        let launcher = app.state::<SystemLauncher>();
+        let guard = app.state::<LaunchGuard>();
+        let detector = SystemDetector::new();
+        let backend = SystemNativeBackend::new();
+
+        let plan = {
+            let conn = db.conn()?;
+            native::prepare_create(&conn, &detector, &input)?
+        };
+        let native_info = native::execute_create(&plan, &backend)?;
+
+        let session = {
+            let conn = db.conn()?;
+            match native::persist_created(&conn, &plan, &native_info) {
+                Ok(session) => session,
+                Err(error) => {
+                    // 先释放数据库锁，再执行补偿删除（外部动作）。
+                    drop(conn);
+                    native::compensate_created(&plan, &backend, &native_info.native_id);
+                    return Err(native::persist_failure(&native_info, &error));
+                }
+            }
+        };
+
+        let (launch_result, launch_error) = if plan.launch {
+            match backend.create_launch_args(&plan.ctx, &native_info.native_id) {
+                Err(error) => (None, Some(error)),
+                Ok(args) => {
+                    let prepared = {
+                        let conn = db.conn()?;
+                        launch::prepare_launch(&conn, &plan.project_id, Some(&plan.tool_id), &args)
+                    };
+                    match prepared {
+                        Err(error) => (None, Some(error)),
+                        Ok(launch_plan) => {
+                            match launch::execute_launch(&launch_plan, &*launcher, &guard) {
+                                Err(error) => (None, Some(error)),
+                                Ok(pid) => {
+                                    let conn = db.conn()?;
+                                    match launch::commit_launch(&conn, &launch_plan, pid) {
+                                        Ok(result) => {
+                                            let _ = sessions::touch(&conn, &session.id);
+                                            (Some(result), None)
+                                        }
+                                        Err(error) => (None, Some(error)),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            (None, None)
+        };
+
+        Ok(NativeCreateOutcome {
+            session,
+            native: native_info,
+            launch: launch_result,
+            launch_error,
+        })
+    })
+    .await
+    .map_err(join_error)?
 }
 
 /// 恢复某条本地会话对应的原生会话；缺失时如实报错，绝不静默新建。
 #[tauri::command]
-pub fn restore_native_session(
-    db: State<Database>,
-    launcher: State<SystemLauncher>,
-    guard: State<LaunchGuard>,
+pub async fn restore_native_session(
+    app: tauri::AppHandle,
     id: String,
 ) -> Result<LaunchResult, AppError> {
-    let conn = db.conn()?;
-    native::restore(
-        &conn,
-        &SystemNativeBackend::new(),
-        &*launcher,
-        &guard,
-        &SystemDetector::new(),
-        &id,
-    )
+    tauri::async_runtime::spawn_blocking(move || -> Result<LaunchResult, AppError> {
+        let db = app.state::<Database>();
+        let launcher = app.state::<SystemLauncher>();
+        let guard = app.state::<LaunchGuard>();
+        let detector = SystemDetector::new();
+        let backend = SystemNativeBackend::new();
+
+        let plan = {
+            let conn = db.conn()?;
+            native::prepare_restore(&conn, &detector, &id)?
+        };
+        let args = native::execute_restore(&plan, &backend)?;
+        let launch_plan = {
+            let conn = db.conn()?;
+            launch::prepare_launch(&conn, &plan.project_id, Some(&plan.tool_id), &args)?
+        };
+        let pid = launch::execute_launch(&launch_plan, &*launcher, &guard)?;
+        let conn = db.conn()?;
+        let mut result = launch::commit_launch(&conn, &launch_plan, pid)?;
+        native::record_restore_use(&conn, &plan.session_id, &mut result)?;
+        Ok(result)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 /// 重命名会话；`sync_native` 为真时同时修改原生标题（不支持则如实报错）。
 #[tauri::command]
-pub fn rename_native_session(
-    db: State<Database>,
+pub async fn rename_native_session(
+    app: tauri::AppHandle,
     id: String,
     display_name: String,
     sync_native: bool,
 ) -> Result<RenameOutcome, AppError> {
-    let conn = db.conn()?;
-    native::rename(
-        &conn,
-        &SystemNativeBackend::new(),
-        &SystemDetector::new(),
-        &id,
-        &display_name,
-        sync_native,
-    )
+    tauri::async_runtime::spawn_blocking(move || -> Result<RenameOutcome, AppError> {
+        let db = app.state::<Database>();
+        let detector = SystemDetector::new();
+        let backend = SystemNativeBackend::new();
+        let plan = {
+            let conn = db.conn()?;
+            native::prepare_rename(&conn, &detector, &id, &display_name, sync_native)?
+        };
+        let native_renamed = native::execute_rename(&plan, &backend)?;
+        let conn = db.conn()?;
+        native::commit_rename(&conn, &plan, native_renamed)
+    })
+    .await
+    .map_err(join_error)?
 }

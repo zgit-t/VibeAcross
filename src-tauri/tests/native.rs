@@ -12,7 +12,7 @@ use rusqlite::OptionalExtension;
 
 use vibeacross_lib::db::Database;
 use vibeacross_lib::error::AppError;
-use vibeacross_lib::launch::{LaunchError, LaunchGuard, LaunchSpec, ProcessLauncher};
+use vibeacross_lib::launch::{self, LaunchError, LaunchGuard, LaunchSpec, ProcessLauncher};
 use vibeacross_lib::native::{
     self, capabilities_for, DeleteScope, NativeBackend, NativeCreateInput, NativeSessionInfo,
     SessionCapabilities, Support, SystemNativeBackend, ToolContext,
@@ -1649,4 +1649,171 @@ fn native_deleted_session_cannot_be_restored() {
     .unwrap_err();
     assert_eq!(error.code, "NATIVE_SESSION_DELETED");
     assert!(launcher.specs.lock().unwrap().is_empty());
+}
+
+
+#[test]
+fn rename_commit_rejects_stale_session_after_native_rename() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = make_dir(workspace.path(), "proj");
+    let exe = stub_exe(workspace.path(), "opencode.exe");
+    let detector = StubDetector::new().with_file(&exe);
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let project_id = import_project(&conn, &project_dir);
+    let tool_id = add_tool(&conn, &detector, "opencode", &exe);
+
+    let backend = FakeBackend::new();
+    let launcher = RecordingLauncher::new();
+    let guard = LaunchGuard::new();
+    let created = native::create(
+        &conn,
+        &backend,
+        &launcher,
+        &guard,
+        &detector,
+        create_input(&project_id, &tool_id, Some("旧名称"), false),
+    )
+    .unwrap();
+
+    let plan = native::prepare_rename(&conn, &detector, &created.session.id, "新名称", true).unwrap();
+    let native_renamed = native::execute_rename(&plan, &backend).unwrap();
+    assert!(native_renamed);
+
+    // 模拟锁外原生改名期间，本地记录被另一操作更新（updated_at 基线变化）。
+    conn.execute(
+        "UPDATE sessions SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?1",
+        [&created.session.id],
+    )
+    .unwrap();
+
+    let error = native::commit_rename(&conn, &plan, native_renamed).unwrap_err();
+    assert_eq!(error.code, "CONFLICT_STALE");
+    assert_eq!(
+        error.details.as_ref().and_then(|value| value.get("nativeRenamed")).and_then(|value| value.as_bool()),
+        Some(true),
+        "冲突结果应如实说明原生标题已修改"
+    );
+    let current = sessions::get(&conn, &created.session.id).unwrap();
+    assert_eq!(current.display_name, "旧名称", "本地显示名不得被覆盖");
+    assert_eq!(
+        backend.renames(),
+        vec![("native-1".to_string(), "新名称".to_string())]
+    );
+}
+
+#[test]
+fn restore_native_marks_session_gone_when_record_deleted_during_launch() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = make_dir(workspace.path(), "proj");
+    let exe = stub_exe(workspace.path(), "opencode.exe");
+    let detector = StubDetector::new().with_file(&exe);
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let project_id = import_project(&conn, &project_dir);
+    let tool_id = add_tool(&conn, &detector, "opencode", &exe);
+
+    let backend = FakeBackend::new();
+    let launcher = RecordingLauncher::new();
+    let guard = LaunchGuard::new();
+    let created = native::create(
+        &conn,
+        &backend,
+        &launcher,
+        &guard,
+        &detector,
+        create_input(&project_id, &tool_id, Some("会话"), false),
+    )
+    .unwrap();
+    backend.add_existing("native-1");
+
+    let plan = native::prepare_restore(&conn, &detector, &created.session.id).unwrap();
+    let args = native::execute_restore(&plan, &backend).unwrap();
+    let launch_plan =
+        launch::prepare_launch(&conn, &plan.project_id, Some(&plan.tool_id), &args).unwrap();
+    let pid = launch::execute_launch(&launch_plan, &launcher, &guard).unwrap();
+
+    // 模拟锁外启动期间会话记录被删除：仍返回启动结果，附 warning，不报错。
+    sessions::delete(&conn, &created.session.id).unwrap();
+    let mut result = launch::commit_launch(&conn, &launch_plan, pid).unwrap();
+    native::record_restore_use(&conn, &plan.session_id, &mut result).unwrap();
+    assert!(result.context_initialized);
+    assert_eq!(result.warning.as_deref(), Some("SESSION_GONE"));
+}
+
+#[test]
+fn delete_commit_treats_record_removed_during_native_delete_as_local_deleted() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = make_dir(workspace.path(), "proj");
+    let exe = stub_exe(workspace.path(), "opencode.exe");
+    let detector = StubDetector::new().with_file(&exe);
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let project_id = import_project(&conn, &project_dir);
+    let tool_id = add_tool(&conn, &detector, "opencode", &exe);
+
+    let backend = FakeBackend::new();
+    let launcher = RecordingLauncher::new();
+    let guard = LaunchGuard::new();
+    let created = native::create(
+        &conn,
+        &backend,
+        &launcher,
+        &guard,
+        &detector,
+        create_input(&project_id, &tool_id, Some("待删除"), false),
+    )
+    .unwrap();
+    backend.add_existing("native-1");
+
+    let plan =
+        native::prepare_delete(&conn, &detector, &created.session.id, DeleteScope::Both).unwrap();
+    let native_outcome = native::execute_delete(&plan, &backend).unwrap();
+    assert_eq!(backend.deleted(), vec!["native-1".to_string()]);
+
+    // 模拟锁外删除原生会话期间，本地记录已被其它操作删除。
+    sessions::delete(&conn, &created.session.id).unwrap();
+    let outcome = native::commit_delete(&conn, &plan, native_outcome).unwrap();
+    assert!(outcome.local_deleted);
+    assert!(!outcome.local_cleanup_failed);
+    assert!(outcome.native_deleted);
+    assert_eq!(outcome.scope, DeleteScope::Both);
+}
+
+#[test]
+fn sync_commit_is_idempotent_with_stale_listing() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = make_dir(workspace.path(), "proj");
+    let exe = stub_exe(workspace.path(), "opencode.exe");
+    let detector = StubDetector::new().with_file(&exe);
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let project_id = import_project(&conn, &project_dir);
+    let tool_id = add_tool(&conn, &detector, "opencode", &exe);
+
+    let backend = FakeBackend::new();
+    backend.set_list(vec![NativeSessionInfo {
+        native_id: "ses_stale".to_string(),
+        title: Some("会话".to_string()),
+        directory: None,
+        created_at: None,
+        updated_at: None,
+    }]);
+
+    let plan = native::prepare_sync(&conn, &detector, &project_id, &tool_id).unwrap();
+    let listing = native::execute_sync(&plan, &backend).unwrap();
+    let first = native::commit_sync(&conn, &plan, listing).unwrap();
+    assert_eq!(first.sessions.len(), 1);
+    assert_eq!(first.skipped, 0);
+
+    // 过期枚举结果再次写回：不产生重复记录、不重复认领。
+    let listing_again = native::execute_sync(&plan, &backend).unwrap();
+    let second = native::commit_sync(&conn, &plan, listing_again).unwrap();
+    assert_eq!(second.sessions.len(), 1);
+    assert_eq!(second.skipped, 0);
+    assert_eq!(sessions::list(&conn, &Default::default()).unwrap().len(), 1);
+    assert_eq!(
+        claim_owner(&conn, "opencode", "ses_stale").as_deref(),
+        Some(project_id.as_str())
+    );
 }

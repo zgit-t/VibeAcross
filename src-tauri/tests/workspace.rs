@@ -679,3 +679,45 @@ fn delete_session_removes_only_that_record() {
     let missing = workspace::delete_session(&conn, &first.id).unwrap_err();
     assert_eq!(missing.code, "WORKSPACE_NOT_FOUND");
 }
+
+
+#[test]
+fn restore_marks_workspace_gone_when_record_deleted_during_launch() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = workspace.path().join("proj");
+    std::fs::create_dir(&project_dir).unwrap();
+    let exe = stub_exe(workspace.path(), "Cursor.exe");
+
+    let db = memory_db();
+    let conn = db.conn().unwrap();
+    let detector = StubDetector::new().with_file(&exe);
+    let launcher = RecordingLauncher::new();
+    let guard = LaunchGuard::new();
+
+    let project_id = import_project(&conn, &project_dir);
+    let tool_id = add_tool(&conn, &detector, tool_input("cursor", &exe));
+    let session = workspace::create_session(
+        &conn,
+        &detector,
+        WorkspaceSessionInput {
+            project_id,
+            tool_id: Some(tool_id),
+            task_id: None,
+            label: None,
+        },
+    )
+    .unwrap();
+
+    let plan = workspace::prepare_restore(&conn, &detector, &session.id, None).unwrap();
+    let launch_plan =
+        launch::prepare_launch(&conn, &plan.project_id, plan.tool_id.as_deref(), &[]).unwrap();
+    let pid = launch::execute_launch(&launch_plan, &launcher, &guard).unwrap();
+
+    // 模拟锁外启动期间上下文记录被删除：不改写、不报错，附 warning。
+    conn.execute("DELETE FROM workspace_sessions WHERE id = ?1", [&session.id])
+        .unwrap();
+    let mut result = launch::commit_launch(&conn, &launch_plan, pid).unwrap();
+    let kept = workspace::record_restore_success(&conn, &plan, &mut result).unwrap();
+    assert!(!kept);
+    assert_eq!(result.warning.as_deref(), Some("WORKSPACE_GONE"));
+}

@@ -125,6 +125,20 @@ pub fn normalize_existing_dir(raw: &str) -> Result<String, AppError> {
 }
 
 /// 查询项目列表。`sort` 支持 recent / created / name。
+/// 项目写回基线（纯数据库）：`（updated_at, default_tool_id）`；记录不存在时为 `None`。
+pub(crate) fn write_baseline(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<(String, Option<String>)>, AppError> {
+    Ok(conn
+        .query_row(
+            "SELECT updated_at, default_tool_id FROM projects WHERE id = ?1",
+            [id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?)
+}
+
 pub fn list_projects(conn: &Connection, sort: &str) -> Result<Vec<Project>, AppError> {
     let order_by = match sort {
         "name" => "name COLLATE NOCASE ASC",
@@ -539,11 +553,64 @@ pub fn remove_project_with_scope(
     id: &str,
     delete_dir: bool,
 ) -> Result<(), AppError> {
+    let plan = prepare_remove_project(conn, id, delete_dir)?;
+    execute_remove_project(&plan)?;
+    commit_remove_project(conn, &plan)
+}
+
+/// 移除项目（含可选删目录）的锁内准备：读取项目路径与写回基线。
+///
+/// 磁盘目录不在此阶段删除；`delete_dir = false` 时只做记录存在性校验。
+pub struct RemoveProjectPlan {
+    pub project_id: String,
+    pub project_path: Option<String>,
+    pub baseline_updated_at: Option<String>,
+}
+
+pub fn prepare_remove_project(
+    conn: &Connection,
+    id: &str,
+    delete_dir: bool,
+) -> Result<RemoveProjectPlan, AppError> {
     if delete_dir {
         let project = get_project(conn, id)?;
-        delete_project_dir(&project.path)?;
+        Ok(RemoveProjectPlan {
+            project_id: project.id,
+            project_path: Some(project.path),
+            baseline_updated_at: Some(project.updated_at),
+        })
+    } else {
+        // 不删目录时与既有行为一致：记录不存在由 remove_project 报 PROJECT_NOT_FOUND。
+        Ok(RemoveProjectPlan {
+            project_id: id.to_string(),
+            project_path: None,
+            baseline_updated_at: None,
+        })
     }
-    remove_project(conn, id)
+}
+
+/// 移除项目的无锁外部动作：删除已校验的项目目录（不触碰数据库）。
+pub fn execute_remove_project(plan: &RemoveProjectPlan) -> Result<(), AppError> {
+    if let Some(path) = plan.project_path.as_deref() {
+        delete_project_dir(path)?;
+    }
+    Ok(())
+}
+
+/// 移除项目的锁内写回：记录仍存在且基线未过期才删除记录；记录已不存在按幂等成功。
+pub fn commit_remove_project(
+    conn: &Connection,
+    plan: &RemoveProjectPlan,
+) -> Result<(), AppError> {
+    if let Some(baseline) = plan.baseline_updated_at.as_deref() {
+        match write_baseline(conn, &plan.project_id)? {
+            // 记录已在别处被移除：按幂等成功返回，不重复删除目录。
+            None => return Ok(()),
+            Some((updated_at, _)) if updated_at == baseline => {}
+            Some(_) => return Err(AppError::conflict("project", &plan.project_id)),
+        }
+    }
+    remove_project(conn, &plan.project_id)
 }
 
 /// 将项目重新定位到新的本地目录（不改动磁盘文件）。

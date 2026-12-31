@@ -378,18 +378,20 @@ fn record_failure(conn: &Connection, id: &str, code: &str) -> Result<(), AppErro
     Ok(())
 }
 
-/// 恢复工作上下文：重新启动所选工具并打开项目目录。
-///
-/// `tool_id_override` 用于「恢复前切换工具」；成功后写入该工具的最近使用时间与
-/// 成功状态，失败时保留记录并写入脱敏后的原因，便于修复后重试。
-pub fn restore_session(
+/// 恢复工作上下文的锁内准备结果。
+pub struct RestorePlan {
+    pub session_id: String,
+    pub project_id: String,
+    pub tool_id: Option<String>,
+}
+
+/// 恢复准备（锁内）：校验上下文与恢复层级、解析本次使用的工具并校验工具引用。
+pub fn prepare_restore(
     conn: &Connection,
-    launcher: &dyn ProcessLauncher,
-    guard: &LaunchGuard,
     detector: &dyn Detector,
     id: &str,
     tool_id_override: Option<&str>,
-) -> Result<RestoreOutcome, AppError> {
+) -> Result<RestorePlan, AppError> {
     let session = get_session(conn, id)?;
 
     if session.restore_level != RestoreLevel::Project {
@@ -406,42 +408,89 @@ pub fn restore_session(
     // 工具引用必须重新校验，避免配置在保存后被删除。
     ensure_tool(conn, detector, &tool_id)?;
 
-    match launch::launch(
-        conn,
-        launcher,
-        guard,
-        &session.project_id,
-        tool_id.as_deref(),
-        detector,
-    ) {
-        Ok(launch_result) => {
-            let now = crate::now_iso();
-            // 记录本次实际使用的工具（可能来自项目默认工具或本次覆盖选择），
-            // 使上下文自描述，后续恢复无需再依赖项目默认值。
-            conn.execute(
-                "UPDATE workspace_sessions
-                    SET tool_id = ?1, last_used_at = ?2, updated_at = ?2,
-                        last_restore_status = ?3, last_restore_error = NULL
-                 WHERE id = ?4",
-                params![
-                    launch_result.tool_id,
-                    now,
-                    RestoreStatus::Success.as_str(),
-                    id,
-                ],
-            )?;
-            let session = get_session(conn, id)?;
-            Ok(RestoreOutcome {
-                session,
-                launch: launch_result,
-            })
+    Ok(RestorePlan {
+        session_id: session.id,
+        project_id: session.project_id,
+        tool_id,
+    })
+}
+
+/// 恢复写回（锁内）：记录成功状态与本次实际使用的工具。
+///
+/// 记录已被删除时不改写，改为在结果上标注 `WORKSPACE_GONE`（保留已创建的进程结果）。
+pub fn record_restore_success(
+    conn: &Connection,
+    plan: &RestorePlan,
+    launch_result: &mut LaunchResult,
+) -> Result<bool, AppError> {
+    let now = crate::now_iso();
+    let affected = conn.execute(
+        "UPDATE workspace_sessions
+            SET tool_id = ?1, last_used_at = ?2, updated_at = ?2,
+                last_restore_status = ?3, last_restore_error = NULL
+         WHERE id = ?4",
+        params![
+            launch_result.tool_id,
+            now,
+            RestoreStatus::Success.as_str(),
+            plan.session_id,
+        ],
+    )?;
+    if affected == 0 {
+        if launch_result.warning.is_none() {
+            launch_result.warning = Some(crate::launch::WARNING_WORKSPACE_GONE.to_string());
         }
-        Err(error) => {
-            // 防抖拒绝不是真正的恢复失败，不写入失败状态，避免误导用户。
-            if error.code != "LAUNCH_DUPLICATE" {
-                record_failure(conn, id, &error.code)?;
-            }
-            Err(error)
-        }
+        return Ok(false);
     }
+    Ok(true)
+}
+
+/// 恢复失败写回（锁内）：写入脱敏失败原因；防抖拒绝不是真正的恢复失败，不写入。
+pub fn record_restore_failure(
+    conn: &Connection,
+    id: &str,
+    error: &AppError,
+) -> Result<(), AppError> {
+    if error.code != "LAUNCH_DUPLICATE" {
+        record_failure(conn, id, &error.code)?;
+    }
+    Ok(())
+}
+
+/// 恢复工作上下文：重新启动所选工具并打开项目目录。
+///
+/// `tool_id_override` 用于「恢复前切换工具」；成功后写入该工具的最近使用时间与
+/// 成功状态，失败时保留记录并写入脱敏后的原因，便于修复后重试。
+///
+/// 同一连接上的三段式包装；需要锁外启动进程时由命令层分阶段调用。
+pub fn restore_session(
+    conn: &Connection,
+    launcher: &dyn ProcessLauncher,
+    guard: &LaunchGuard,
+    detector: &dyn Detector,
+    id: &str,
+    tool_id_override: Option<&str>,
+) -> Result<RestoreOutcome, AppError> {
+    let plan = prepare_restore(conn, detector, id, tool_id_override)?;
+    let launch_plan = match launch::prepare_launch(conn, &plan.project_id, plan.tool_id.as_deref(), &[]) {
+        Ok(launch_plan) => launch_plan,
+        Err(error) => {
+            record_restore_failure(conn, &plan.session_id, &error)?;
+            return Err(error);
+        }
+    };
+    let pid = match launch::execute_launch(&launch_plan, launcher, guard) {
+        Ok(pid) => pid,
+        Err(error) => {
+            record_restore_failure(conn, &plan.session_id, &error)?;
+            return Err(error);
+        }
+    };
+    let mut launch_result = launch::commit_launch(conn, &launch_plan, pid)?;
+    record_restore_success(conn, &plan, &mut launch_result)?;
+    let session = get_session(conn, id)?;
+    Ok(RestoreOutcome {
+        session,
+        launch: launch_result,
+    })
 }

@@ -896,3 +896,52 @@ fn system_launcher_runs_cmd_script_with_spaces_in_working_directory() {
         "含空格的脚本应在含空格的工作目录中执行并写入 out.txt"
     );
 }
+
+
+#[test]
+fn launch_commit_warns_project_gone_when_record_removed_during_launch() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = workspace.path().join("proj");
+    std::fs::create_dir(&project_dir).unwrap();
+    let exe = stub_exe(workspace.path(), "Cursor.exe");
+    let db = memory_db();
+    let conn = db.conn().unwrap();
+    let detector = StubDetector::new().with_file(&exe);
+    let project = projects::import_project(&conn, project_dir.to_str().unwrap(), None).unwrap();
+    let tool_id = add_tool(&conn, &detector, tool_input("cursor", &exe));
+    launch::set_project_tool(&conn, &project.id, Some(&tool_id), &detector).unwrap();
+
+    let plan = launch::prepare_launch(&conn, &project.id, None, &[]).unwrap();
+    // 模拟锁外启动期间项目记录被删除：仍返回启动结果，不报错，附 warning。
+    projects::remove_project(&conn, &project.id).unwrap();
+    let result = launch::commit_launch(&conn, &plan, 4242).unwrap();
+    assert_eq!(result.pid, 4242);
+    assert_eq!(result.warning.as_deref(), Some("PROJECT_GONE"));
+    assert!(projects::get_project(&conn, &project.id).is_err());
+}
+
+#[test]
+fn launch_commit_does_not_override_tool_changed_during_launch() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project_dir = workspace.path().join("proj");
+    std::fs::create_dir(&project_dir).unwrap();
+    let exe = stub_exe(workspace.path(), "Cursor.exe");
+    let db = memory_db();
+    let conn = db.conn().unwrap();
+    let detector = StubDetector::new().with_file(&exe);
+    let project = projects::import_project(&conn, project_dir.to_str().unwrap(), None).unwrap();
+    let tool_id = add_tool(&conn, &detector, tool_input("cursor", &exe));
+
+    // 显式指定本次工具；基线准备后模拟另一窗口改了项目记录。
+    let plan = launch::prepare_launch(&conn, &project.id, Some(&tool_id), &[]).unwrap();
+    conn.execute(
+        "UPDATE projects SET updated_at = '2099-01-01T00:00:00.000Z', default_tool_id = NULL WHERE id = ?1",
+        [&project.id],
+    )
+    .unwrap();
+
+    let result = launch::commit_launch(&conn, &plan, 4243).unwrap();
+    assert!(result.warning.is_none());
+    let current = projects::get_project(&conn, &project.id).unwrap();
+    assert_eq!(current.default_tool_id, None, "基线过期时不得覆盖并发的工具选择");
+}
