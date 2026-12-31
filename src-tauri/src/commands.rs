@@ -48,8 +48,10 @@ pub fn get_workspace_snapshot(
     let __started = std::time::Instant::now();
     let __result: Result<crate::snapshot::WorkspaceSnapshot, AppError> =
         (|| -> Result<crate::snapshot::WorkspaceSnapshot, AppError> {
-            // N1：窗口参数由 Tauri 注入；来源策略在 N2（Stage 5）接入统一校验器。
-            let _ = window.label();
+            crate::caller::ensure_caller(
+                &window,
+                crate::caller::policy_for("get_workspace_snapshot"),
+            )?;
             let conn = db.conn()?;
             crate::snapshot::get_snapshot(&conn)
         })();
@@ -62,68 +64,122 @@ pub fn get_workspace_snapshot(
 }
 
 #[tauri::command(async)]
-pub fn list_projects(db: State<Database>, sort: Option<String>) -> Result<Vec<Project>, AppError> {
+pub fn list_projects(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    sort: Option<String>,
+) -> Result<Vec<Project>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Vec<Project>, AppError> = (|| -> Result<Vec<Project>, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("list_projects"))?;
+
         let conn = db.conn()?;
         projects::list_projects(&conn, sort.as_deref().unwrap_or("recent"))
     })();
     crate::native::diagnostics::log_command("list_projects", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "list_projects", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn get_project(db: State<Database>, id: String) -> Result<Project, AppError> {
+pub fn get_project(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("get_project"))?;
+
         let conn = db.conn()?;
         projects::get_project(&conn, &id)
     })();
     crate::native::diagnostics::log_command("get_project", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "get_project", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn create_project(db: State<Database>, input: CreateProjectInput) -> Result<Project, AppError> {
+pub fn create_project(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    input: CreateProjectInput,
+) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("create_project"))?;
+
         let conn = db.conn()?;
         projects::create_project(&conn, &input.name, &input.location)
     })();
     crate::native::diagnostics::log_command("create_project", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "create_project", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn import_project(db: State<Database>, input: ImportProjectInput) -> Result<Project, AppError> {
+pub fn import_project(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    input: ImportProjectInput,
+) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("import_project"))?;
+
         let conn = db.conn()?;
         projects::import_project(&conn, &input.path, input.name)
     })();
     crate::native::diagnostics::log_command("import_project", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "import_project", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn rename_project(db: State<Database>, id: String, name: String) -> Result<Project, AppError> {
+pub fn rename_project(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+    name: String,
+) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("rename_project"))?;
+
         let conn = db.conn()?;
         projects::rename_project(&conn, &id, &name)
     })();
     crate::native::diagnostics::log_command("rename_project", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "rename_project", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn update_project_description(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     id: String,
     description: Option<String>,
 ) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(
+            &window,
+            crate::caller::policy_for("update_project_description"),
+        )?;
+
         let conn = db.conn()?;
         projects::update_description(&conn, &id, description)
     })();
@@ -132,58 +188,100 @@ pub fn update_project_description(
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "update_project_description",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
 pub fn set_project_favorite(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     id: String,
     is_favorite: bool,
 ) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("set_project_favorite"))?;
+
         let conn = db.conn()?;
         projects::set_favorite(&conn, &id, is_favorite)
     })();
     crate::native::diagnostics::log_command("set_project_favorite", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "set_project_favorite",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
-pub fn touch_project_opened(db: State<Database>, id: String) -> Result<Project, AppError> {
+pub fn touch_project_opened(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("touch_project_opened"))?;
+
         let conn = db.conn()?;
         projects::touch_opened(&conn, &id)
     })();
     crate::native::diagnostics::log_command("touch_project_opened", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "touch_project_opened",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
 pub fn relocate_project(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     id: String,
     path: String,
 ) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("relocate_project"))?;
+
         let conn = db.conn()?;
         projects::relocate_project(&conn, &id, &path)
     })();
     crate::native::diagnostics::log_command("relocate_project", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "relocate_project", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn set_project_tool(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     project_id: String,
     tool_id: Option<String>,
 ) -> Result<Project, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Project, AppError> = (|| -> Result<Project, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("set_project_tool"))?;
+
         let conn = db.conn()?;
         launch::set_project_tool(
             &conn,
@@ -193,41 +291,62 @@ pub fn set_project_tool(
         )
     })();
     crate::native::diagnostics::log_command("set_project_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "set_project_tool", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn get_settings(db: State<Database>) -> Result<AppSettings, AppError> {
+pub fn get_settings(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+) -> Result<AppSettings, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<AppSettings, AppError> = (|| -> Result<AppSettings, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("get_settings"))?;
+
         let conn = db.conn()?;
         settings::get_settings(&conn)
     })();
     crate::native::diagnostics::log_command("get_settings", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "get_settings", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn update_settings(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     settings_input: AppSettings,
 ) -> Result<AppSettings, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<AppSettings, AppError> = (|| -> Result<AppSettings, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("update_settings"))?;
+
         let conn = db.conn()?;
+        crate::caller::ensure_update_settings_label(window.label(), &conn, &settings_input)?;
         settings::update_settings(&conn, settings_input)
     })();
     crate::native::diagnostics::log_command("update_settings", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "update_settings", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn get_storage_info(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     db: State<Database>,
 ) -> Result<StorageInfo, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<StorageInfo, AppError> = (|| -> Result<StorageInfo, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("get_storage_info"))?;
+
         let app_data_dir = app
             .path()
             .app_data_dir()
@@ -240,60 +359,119 @@ pub fn get_storage_info(
         })
     })();
     crate::native::diagnostics::log_command("get_storage_info", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "get_storage_info", &__result);
     __result
 }
 
 /// 建议的备份文件名（可识别 + 专用扩展名），供前端文件对话框默认使用。
 #[tauri::command]
-pub fn suggested_backup_file_name() -> String {
+pub fn suggested_backup_file_name(window: tauri::WebviewWindow) -> Result<String, AppError> {
     let __started = std::time::Instant::now();
-    let __result: String = (|| -> String { crate::backup::suggested_file_name() })();
-    crate::native::diagnostics::log_command_ok("suggested_backup_file_name", __started.elapsed());
-    __result
-}
-
-#[tauri::command(async)]
-pub fn get_diagnostics_info() -> DiagnosticsInfo {
-    let __started = std::time::Instant::now();
-    let __result: DiagnosticsInfo = (|| -> DiagnosticsInfo {
-        let state = crate::native::diagnostics::log_state();
-        DiagnosticsInfo {
-            path: state.path.to_string_lossy().into_owned(),
-            exists: state.exists,
-            size_bytes: state.size_bytes,
-        }
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
+    let __result: Result<String, AppError> = (|| -> Result<String, AppError> {
+        crate::caller::ensure_caller(
+            &window,
+            crate::caller::policy_for("suggested_backup_file_name"),
+        )?;
+        Ok(crate::backup::suggested_file_name())
     })();
-    crate::native::diagnostics::log_command_ok("get_diagnostics_info", __started.elapsed());
-    __result
-}
-
-/// 建议的诊断日志导出文件名，供前端「另存为」对话框默认使用。
-#[tauri::command]
-pub fn suggested_diagnostics_file_name() -> String {
-    let __started = std::time::Instant::now();
-    let __result: String = (|| -> String { crate::native::diagnostics::suggested_file_name() })();
-    crate::native::diagnostics::log_command_ok(
-        "suggested_diagnostics_file_name",
+    crate::native::diagnostics::log_command(
+        "suggested_backup_file_name",
         __started.elapsed(),
+        &__result,
+    );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "suggested_backup_file_name",
+        &__result,
     );
     __result
 }
 
 #[tauri::command(async)]
-pub fn list_tools(db: State<Database>) -> Result<ToolState, AppError> {
+pub fn get_diagnostics_info(window: tauri::WebviewWindow) -> Result<DiagnosticsInfo, AppError> {
     let __started = std::time::Instant::now();
-    let __result: Result<ToolState, AppError> = (|| -> Result<ToolState, AppError> {
-        let conn = db.conn()?;
-        tools::tool_state(&conn)
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
+    let __result: Result<DiagnosticsInfo, AppError> = (|| -> Result<DiagnosticsInfo, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("get_diagnostics_info"))?;
+        let state = crate::native::diagnostics::log_state();
+        Ok(DiagnosticsInfo {
+            path: state.path.to_string_lossy().into_owned(),
+            exists: state.exists,
+            size_bytes: state.size_bytes,
+        })
     })();
-    crate::native::diagnostics::log_command("list_tools", __started.elapsed(), &__result);
+    crate::native::diagnostics::log_command("get_diagnostics_info", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "get_diagnostics_info",
+        &__result,
+    );
+    __result
+}
+
+/// 建议的诊断日志导出文件名，供前端「另存为」对话框默认使用。
+#[tauri::command]
+pub fn suggested_diagnostics_file_name(window: tauri::WebviewWindow) -> Result<String, AppError> {
+    let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
+    let __result: Result<String, AppError> = (|| -> Result<String, AppError> {
+        crate::caller::ensure_caller(
+            &window,
+            crate::caller::policy_for("suggested_diagnostics_file_name"),
+        )?;
+        Ok(crate::native::diagnostics::suggested_file_name())
+    })();
+    crate::native::diagnostics::log_command(
+        "suggested_diagnostics_file_name",
+        __started.elapsed(),
+        &__result,
+    );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "suggested_diagnostics_file_name",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
-pub fn remove_tool(db: State<Database>, id: String) -> Result<ToolState, AppError> {
+pub fn list_tools(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+) -> Result<ToolState, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ToolState, AppError> = (|| -> Result<ToolState, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("list_tools"))?;
+
+        let conn = db.conn()?;
+        tools::tool_state(&conn)
+    })();
+    crate::native::diagnostics::log_command("list_tools", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "list_tools", &__result);
+    __result
+}
+
+#[tauri::command(async)]
+pub fn remove_tool(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<ToolState, AppError> {
+    let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
+    let __result: Result<ToolState, AppError> = (|| -> Result<ToolState, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("remove_tool"))?;
+
         let conn = db.conn()?;
         tools::remove_tool(&conn, &id)?;
         // 清除指向已移除工具的项目关联，避免留下悬空引用。
@@ -301,123 +479,209 @@ pub fn remove_tool(db: State<Database>, id: String) -> Result<ToolState, AppErro
         tools::tool_state(&conn)
     })();
     crate::native::diagnostics::log_command("remove_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "remove_tool", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn set_default_tool(db: State<Database>, id: Option<String>) -> Result<ToolState, AppError> {
+pub fn set_default_tool(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: Option<String>,
+) -> Result<ToolState, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ToolState, AppError> = (|| -> Result<ToolState, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("set_default_tool"))?;
+
         let conn = db.conn()?;
         tools::set_default_tool(&conn, id.as_deref())?;
         tools::tool_state(&conn)
     })();
     crate::native::diagnostics::log_command("set_default_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "set_default_tool", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn list_tasks(db: State<Database>, query: Option<TaskQuery>) -> Result<Vec<Task>, AppError> {
+pub fn list_tasks(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    query: Option<TaskQuery>,
+) -> Result<Vec<Task>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Vec<Task>, AppError> = (|| -> Result<Vec<Task>, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("list_tasks"))?;
+
         let conn = db.conn()?;
         tasks::list_tasks(&conn, &query.unwrap_or_default())
     })();
     crate::native::diagnostics::log_command("list_tasks", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "list_tasks", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn get_task(db: State<Database>, id: String) -> Result<Task, AppError> {
+pub fn get_task(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<Task, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Task, AppError> = (|| -> Result<Task, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("get_task"))?;
+
         let conn = db.conn()?;
         tasks::get_task(&conn, &id)
     })();
     crate::native::diagnostics::log_command("get_task", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "get_task", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn create_task(db: State<Database>, input: TaskInput) -> Result<Task, AppError> {
+pub fn create_task(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    input: TaskInput,
+) -> Result<Task, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Task, AppError> = (|| -> Result<Task, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("create_task"))?;
+
         let conn = db.conn()?;
         tasks::create_task(&conn, input)
     })();
     crate::native::diagnostics::log_command("create_task", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "create_task", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn update_task(db: State<Database>, id: String, input: TaskInput) -> Result<Task, AppError> {
+pub fn update_task(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+    input: TaskInput,
+) -> Result<Task, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Task, AppError> = (|| -> Result<Task, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("update_task"))?;
+
         let conn = db.conn()?;
         tasks::update_task(&conn, &id, input)
     })();
     crate::native::diagnostics::log_command("update_task", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "update_task", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn set_task_status(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     id: String,
     status: TaskStatus,
 ) -> Result<Task, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Task, AppError> = (|| -> Result<Task, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("set_task_status"))?;
+
         let conn = db.conn()?;
         tasks::set_task_status(&conn, &id, status)
     })();
     crate::native::diagnostics::log_command("set_task_status", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "set_task_status", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn delete_task(db: State<Database>, id: String) -> Result<(), AppError> {
+pub fn delete_task(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<(), AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<(), AppError> = (|| -> Result<(), AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("delete_task"))?;
+
         let conn = db.conn()?;
         tasks::delete_task(&conn, &id)?;
         Ok(())
     })();
     crate::native::diagnostics::log_command("delete_task", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "delete_task", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn task_stats(db: State<Database>) -> Result<TaskStats, AppError> {
+pub fn task_stats(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+) -> Result<TaskStats, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<TaskStats, AppError> = (|| -> Result<TaskStats, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("task_stats"))?;
+
         let conn = db.conn()?;
         tasks::task_stats(&conn)
     })();
     crate::native::diagnostics::log_command("task_stats", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "task_stats", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn global_search(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     query: String,
     limit: Option<u32>,
 ) -> Result<SearchResults, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<SearchResults, AppError> = (|| -> Result<SearchResults, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("global_search"))?;
+
         let conn = db.conn()?;
         search::global_search(&conn, &query, limit)
     })();
     crate::native::diagnostics::log_command("global_search", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "global_search", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn list_workspace_sessions(db: State<Database>) -> Result<Vec<WorkspaceSession>, AppError> {
+pub fn list_workspace_sessions(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+) -> Result<Vec<WorkspaceSession>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Vec<WorkspaceSession>, AppError> =
         (|| -> Result<Vec<WorkspaceSession>, AppError> {
+            crate::caller::ensure_caller(
+                &window,
+                crate::caller::policy_for("list_workspace_sessions"),
+            )?;
+
             let conn = db.conn()?;
             workspace::list_sessions(&conn)
         })();
@@ -426,14 +690,30 @@ pub fn list_workspace_sessions(db: State<Database>) -> Result<Vec<WorkspaceSessi
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "list_workspace_sessions",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
-pub fn last_workspace_session(db: State<Database>) -> Result<Option<WorkspaceSession>, AppError> {
+pub fn last_workspace_session(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+) -> Result<Option<WorkspaceSession>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Option<WorkspaceSession>, AppError> =
         (|| -> Result<Option<WorkspaceSession>, AppError> {
+            crate::caller::ensure_caller(
+                &window,
+                crate::caller::policy_for("last_workspace_session"),
+            )?;
+
             let conn = db.conn()?;
             workspace::last_session(&conn)
         })();
@@ -442,17 +722,31 @@ pub fn last_workspace_session(db: State<Database>) -> Result<Option<WorkspaceSes
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "last_workspace_session",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
 pub fn create_workspace_session(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     input: WorkspaceSessionInput,
 ) -> Result<WorkspaceSession, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<WorkspaceSession, AppError> =
         (|| -> Result<WorkspaceSession, AppError> {
+            crate::caller::ensure_caller(
+                &window,
+                crate::caller::policy_for("create_workspace_session"),
+            )?;
+
             let conn = db.conn()?;
             workspace::create_session(&conn, &SystemDetector::new(), input)
         })();
@@ -461,18 +755,32 @@ pub fn create_workspace_session(
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "create_workspace_session",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
 pub fn update_workspace_session(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     id: String,
     input: WorkspaceSessionInput,
 ) -> Result<WorkspaceSession, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<WorkspaceSession, AppError> =
         (|| -> Result<WorkspaceSession, AppError> {
+            crate::caller::ensure_caller(
+                &window,
+                crate::caller::policy_for("update_workspace_session"),
+            )?;
+
             let conn = db.conn()?;
             workspace::update_session(&conn, &SystemDetector::new(), &id, input)
         })();
@@ -481,13 +789,30 @@ pub fn update_workspace_session(
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "update_workspace_session",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
-pub fn delete_workspace_session(db: State<Database>, id: String) -> Result<(), AppError> {
+pub fn delete_workspace_session(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<(), AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<(), AppError> = (|| -> Result<(), AppError> {
+        crate::caller::ensure_caller(
+            &window,
+            crate::caller::policy_for("delete_workspace_session"),
+        )?;
+
         let conn = db.conn()?;
         workspace::delete_session(&conn, &id)?;
         Ok(())
@@ -497,40 +822,71 @@ pub fn delete_workspace_session(db: State<Database>, id: String) -> Result<(), A
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "delete_workspace_session",
+        &__result,
+    );
     __result
 }
 
 /// 某个项目关联的全部开发工具。
 #[tauri::command(async)]
 pub fn list_project_tools(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     project_id: String,
 ) -> Result<Vec<ProjectTool>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Vec<ProjectTool>, AppError> =
         (|| -> Result<Vec<ProjectTool>, AppError> {
+            crate::caller::ensure_caller(&window, crate::caller::policy_for("list_project_tools"))?;
+
             let conn = db.conn()?;
             project_tools::list_for_project(&conn, &project_id)
         })();
     crate::native::diagnostics::log_command("list_project_tools", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "list_project_tools",
+        &__result,
+    );
     __result
 }
 
 /// 某款工具关联的全部项目。
 #[tauri::command(async)]
 pub fn list_projects_for_tool(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     tool_id: String,
 ) -> Result<Vec<ProjectTool>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Vec<ProjectTool>, AppError> =
         (|| -> Result<Vec<ProjectTool>, AppError> {
+            crate::caller::ensure_caller(
+                &window,
+                crate::caller::policy_for("list_projects_for_tool"),
+            )?;
+
             let conn = db.conn()?;
             project_tools::list_for_tool(&conn, &tool_id)
         })();
     crate::native::diagnostics::log_command(
         "list_projects_for_tool",
         __started.elapsed(),
+        &__result,
+    );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "list_projects_for_tool",
         &__result,
     );
     __result
@@ -541,107 +897,177 @@ pub fn list_projects_for_tool(
 /// 关联某款工具即让它成为该项目的当前工具：用户刚选中的工具就是接下来要用的工具。
 #[tauri::command(async)]
 pub fn add_project_tool(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     input: ProjectToolInput,
 ) -> Result<ProjectTool, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ProjectTool, AppError> = (|| -> Result<ProjectTool, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("add_project_tool"))?;
+
         let conn = db.conn()?;
         let association = project_tools::ensure(&conn, &input.project_id, &input.tool_id)?;
         projects::set_default_tool(&conn, &input.project_id, Some(&input.tool_id))?;
         Ok(association)
     })();
     crate::native::diagnostics::log_command("add_project_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "add_project_tool", &__result);
     __result
 }
 
 /// 删除一条项目 × 工具关联；其下的会话记录随之删除。
 #[tauri::command(async)]
-pub fn remove_project_tool(db: State<Database>, id: String) -> Result<(), AppError> {
+pub fn remove_project_tool(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<(), AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<(), AppError> = (|| -> Result<(), AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("remove_project_tool"))?;
+
         let conn = db.conn()?;
         project_tools::remove(&conn, &id)
     })();
     crate::native::diagnostics::log_command("remove_project_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "remove_project_tool",
+        &__result,
+    );
     __result
 }
 
 /// 查询会话列表（可按项目 / 工具 / 状态过滤）。
 #[tauri::command(async)]
 pub fn list_sessions(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     query: Option<SessionQuery>,
 ) -> Result<Vec<Session>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Vec<Session>, AppError> = (|| -> Result<Vec<Session>, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("list_sessions"))?;
+
         let conn = db.conn()?;
         sessions::list(&conn, &query.unwrap_or_default())
     })();
     crate::native::diagnostics::log_command("list_sessions", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "list_sessions", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn get_session(db: State<Database>, id: String) -> Result<Session, AppError> {
+pub fn get_session(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<Session, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Session, AppError> = (|| -> Result<Session, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("get_session"))?;
+
         let conn = db.conn()?;
         sessions::get(&conn, &id)
     })();
     crate::native::diagnostics::log_command("get_session", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "get_session", &__result);
     __result
 }
 
 #[tauri::command(async)]
-pub fn create_session(db: State<Database>, input: SessionInput) -> Result<Session, AppError> {
+pub fn create_session(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    input: SessionInput,
+) -> Result<Session, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Session, AppError> = (|| -> Result<Session, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("create_session"))?;
+
         let conn = db.conn()?;
         sessions::create(&conn, input)
     })();
     crate::native::diagnostics::log_command("create_session", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "create_session", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn rename_session(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     id: String,
     display_name: String,
 ) -> Result<Session, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Session, AppError> = (|| -> Result<Session, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("rename_session"))?;
+
         let conn = db.conn()?;
         sessions::rename(&conn, &id, &display_name)
     })();
     crate::native::diagnostics::log_command("rename_session", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "rename_session", &__result);
     __result
 }
 
 #[tauri::command(async)]
 pub fn set_session_status(
+    window: tauri::WebviewWindow,
     db: State<Database>,
     id: String,
     status: SessionStatus,
 ) -> Result<Session, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Session, AppError> = (|| -> Result<Session, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("set_session_status"))?;
+
         let conn = db.conn()?;
         sessions::set_status(&conn, &id, status)
     })();
     crate::native::diagnostics::log_command("set_session_status", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "set_session_status",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command(async)]
-pub fn touch_session(db: State<Database>, id: String) -> Result<Session, AppError> {
+pub fn touch_session(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+    id: String,
+) -> Result<Session, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Session, AppError> = (|| -> Result<Session, AppError> {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("touch_session"))?;
+
         let conn = db.conn()?;
         sessions::touch(&conn, &id)
     })();
     crate::native::diagnostics::log_command("touch_session", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "touch_session", &__result);
     __result
 }
 
@@ -659,11 +1085,28 @@ pub fn delete_session(db: State<Database>, id: String) -> Result<(), AppError> {
 
 /// 某款工具的原生会话能力矩阵（支持 / 不支持 / 尚未核实）。
 #[tauri::command(async)]
-pub fn session_capabilities(tool_id: String) -> Result<SessionCapabilities, AppError> {
+pub fn session_capabilities(
+    window: tauri::WebviewWindow,
+    tool_id: String,
+) -> Result<SessionCapabilities, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<SessionCapabilities, AppError> =
-        (|| -> Result<SessionCapabilities, AppError> { Ok(native::capabilities_for(&tool_id)) })();
+        (|| -> Result<SessionCapabilities, AppError> {
+            crate::caller::ensure_caller(
+                &window,
+                crate::caller::policy_for("session_capabilities"),
+            )?;
+            Ok(native::capabilities_for(&tool_id))
+        })();
     crate::native::diagnostics::log_command("session_capabilities", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "session_capabilities",
+        &__result,
+    );
     __result
 }
 
@@ -672,12 +1115,17 @@ pub fn session_capabilities(tool_id: String) -> Result<SessionCapabilities, AppE
 /// 按需检查一个项目的健康状态（项目路径健康与默认工具启动能力分开返回）。
 #[tauri::command]
 pub async fn check_project_health(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     project_id: String,
     revalidate: Option<bool>,
 ) -> Result<ProjectHealth, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ProjectHealth, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("check_project_health"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<ProjectHealth, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -713,18 +1161,29 @@ pub async fn check_project_health(
     }
     .await;
     crate::native::diagnostics::log_command("check_project_health", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "check_project_health",
+        &__result,
+    );
     __result
 }
 
 /// 移除项目记录；`delete_folder` 为真时先删磁盘目录再删记录（锁外删除目录）。
 #[tauri::command]
 pub async fn remove_project(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: String,
     delete_folder: Option<bool>,
 ) -> Result<(), AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<(), AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("remove_project"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<(), AppError> {
             let db = app.state::<Database>();
             let delete_dir = delete_folder.unwrap_or(false);
@@ -746,14 +1205,23 @@ pub async fn remove_project(
     }
     .await;
     crate::native::diagnostics::log_command("remove_project", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "remove_project", &__result);
     __result
 }
 
 /// 在系统文件管理器中打开项目目录（仅接受项目 id，路径由后端读取并校验）。
 #[tauri::command]
-pub async fn open_project_dir(app: tauri::AppHandle, id: String) -> Result<(), AppError> {
+pub async fn open_project_dir(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<(), AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<(), AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("open_project_dir"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<(), AppError> {
             let path = {
                 let db = app.state::<Database>();
@@ -767,18 +1235,24 @@ pub async fn open_project_dir(app: tauri::AppHandle, id: String) -> Result<(), A
     }
     .await;
     crate::native::diagnostics::log_command("open_project_dir", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "open_project_dir", &__result);
     __result
 }
 
 /// 在指定项目目录中启动工具（锁外创建进程，成功后锁内写回默认工具与最近打开时间）。
 #[tauri::command]
 pub async fn launch_project(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     project_id: String,
     tool_id: Option<String>,
 ) -> Result<LaunchResult, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<LaunchResult, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("launch_project"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<LaunchResult, AppError> {
             let db = app.state::<Database>();
             let launcher = app.state::<SystemLauncher>();
@@ -796,18 +1270,24 @@ pub async fn launch_project(
     }
     .await;
     crate::native::diagnostics::log_command("launch_project", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "launch_project", &__result);
     __result
 }
 
 /// 创建一致性备份到用户选择的位置；目标已存在时需 `overwrite` 明确覆盖。
 #[tauri::command]
 pub async fn create_backup(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     target_path: String,
     overwrite: Option<bool>,
 ) -> Result<BackupInfo, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<BackupInfo, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("create_backup"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<BackupInfo, AppError> {
             let db = app.state::<Database>();
             db.create_backup(Path::new(&target_path), overwrite.unwrap_or(false))
@@ -817,14 +1297,22 @@ pub async fn create_backup(
     }
     .await;
     crate::native::diagnostics::log_command("create_backup", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "create_backup", &__result);
     __result
 }
 
 /// 只读校验一个备份文件，返回其版本与数据规模（不改动任何数据）。
 #[tauri::command]
-pub async fn inspect_backup(path: String) -> Result<BackupInfo, AppError> {
+pub async fn inspect_backup(
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<BackupInfo, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<BackupInfo, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("inspect_backup"))?;
+
         tauri::async_runtime::spawn_blocking(move || {
             crate::backup::inspect_backup_file(Path::new(&path))
         })
@@ -833,17 +1321,23 @@ pub async fn inspect_backup(path: String) -> Result<BackupInfo, AppError> {
     }
     .await;
     crate::native::diagnostics::log_command("inspect_backup", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "inspect_backup", &__result);
     __result
 }
 
 /// 从所选备份文件受控恢复；恢复前会自动创建保护性备份。
 #[tauri::command]
 pub async fn restore_backup(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     source_path: String,
 ) -> Result<RestoreInfo, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<RestoreInfo, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("restore_backup"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<RestoreInfo, AppError> {
             let db = app.state::<Database>();
             db.restore_from(Path::new(&source_path))
@@ -853,16 +1347,25 @@ pub async fn restore_backup(
     }
     .await;
     crate::native::diagnostics::log_command("restore_backup", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "restore_backup", &__result);
     __result
 }
 
 /// 读取诊断日志正文，供设置页在应用内查看（最多返回末尾 256 KB）。
 #[tauri::command]
-pub async fn get_diagnostics_content() -> DiagnosticsContent {
+pub async fn get_diagnostics_content(
+    window: tauri::WebviewWindow,
+) -> Result<DiagnosticsContent, AppError> {
     let __started = std::time::Instant::now();
-    let __result: DiagnosticsContent = async move {
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
+    let __result: Result<DiagnosticsContent, AppError> = async move {
+        crate::caller::ensure_caller(
+            &window,
+            crate::caller::policy_for("get_diagnostics_content"),
+        )?;
         const LIMIT: usize = 256 * 1024;
-        tauri::async_runtime::spawn_blocking(move || {
+        let content = tauri::async_runtime::spawn_blocking(move || {
             let log = crate::native::diagnostics::read_tail(LIMIT);
             DiagnosticsContent {
                 path: log.path.to_string_lossy().into_owned(),
@@ -877,18 +1380,33 @@ pub async fn get_diagnostics_content() -> DiagnosticsContent {
             content: String::new(),
             truncated: false,
             size_bytes: 0,
-        })
+        });
+        Ok(content)
     }
     .await;
-    crate::native::diagnostics::log_command_ok("get_diagnostics_content", __started.elapsed());
+    crate::native::diagnostics::log_command(
+        "get_diagnostics_content",
+        __started.elapsed(),
+        &__result,
+    );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "get_diagnostics_content",
+        &__result,
+    );
     __result
 }
 
 /// 清空诊断日志（幂等）；返回清空后的状态。
 #[tauri::command]
-pub async fn clear_diagnostics() -> Result<DiagnosticsInfo, AppError> {
+pub async fn clear_diagnostics(window: tauri::WebviewWindow) -> Result<DiagnosticsInfo, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<DiagnosticsInfo, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("clear_diagnostics"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<DiagnosticsInfo, AppError> {
             crate::native::diagnostics::clear()?;
             let state = crate::native::diagnostics::log_state();
@@ -903,14 +1421,22 @@ pub async fn clear_diagnostics() -> Result<DiagnosticsInfo, AppError> {
     }
     .await;
     crate::native::diagnostics::log_command("clear_diagnostics", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "clear_diagnostics", &__result);
     __result
 }
 
 /// 在系统文件管理器中定位诊断日志文件。
 #[tauri::command]
-pub async fn open_diagnostics_location() -> Result<(), AppError> {
+pub async fn open_diagnostics_location(window: tauri::WebviewWindow) -> Result<(), AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<(), AppError> = async move {
+        crate::caller::ensure_caller(
+            &window,
+            crate::caller::policy_for("open_diagnostics_location"),
+        )?;
+
         tauri::async_runtime::spawn_blocking(move || {
             crate::shell::reveal_in_explorer(&crate::native::diagnostics::log_path())
         })
@@ -923,17 +1449,28 @@ pub async fn open_diagnostics_location() -> Result<(), AppError> {
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "open_diagnostics_location",
+        &__result,
+    );
     __result
 }
 
 /// 导出诊断日志到用户选择的位置；目标已存在时需 `overwrite` 明确覆盖。
 #[tauri::command]
 pub async fn export_diagnostics(
+    window: tauri::WebviewWindow,
     target_path: String,
     overwrite: Option<bool>,
 ) -> Result<DiagnosticsInfo, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<DiagnosticsInfo, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("export_diagnostics"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<DiagnosticsInfo, AppError> {
             let size = crate::native::diagnostics::export_to(
                 Path::new(&target_path),
@@ -950,16 +1487,27 @@ pub async fn export_diagnostics(
     }
     .await;
     crate::native::diagnostics::log_command("export_diagnostics", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "export_diagnostics",
+        &__result,
+    );
     __result
 }
 
 #[tauri::command]
 pub async fn detect_tools(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     tool_id: Option<String>,
 ) -> Result<ToolState, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ToolState, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("detect_tools"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -977,14 +1525,23 @@ pub async fn detect_tools(
     }
     .await;
     crate::native::diagnostics::log_command("detect_tools", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "detect_tools", &__result);
     __result
 }
 
 /// 仅重新校验一条已保存的配置，不触发全量自动检测（不会产生重复条目）。
 #[tauri::command]
-pub async fn revalidate_tool(app: tauri::AppHandle, id: String) -> Result<ToolState, AppError> {
+pub async fn revalidate_tool(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<ToolState, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ToolState, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("revalidate_tool"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -1001,16 +1558,22 @@ pub async fn revalidate_tool(app: tauri::AppHandle, id: String) -> Result<ToolSt
     }
     .await;
     crate::native::diagnostics::log_command("revalidate_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "revalidate_tool", &__result);
     __result
 }
 
 #[tauri::command]
 pub async fn add_tool(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     input: ToolConfigInput,
 ) -> Result<ToolState, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ToolState, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("add_tool"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -1025,17 +1588,23 @@ pub async fn add_tool(
     }
     .await;
     crate::native::diagnostics::log_command("add_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "add_tool", &__result);
     __result
 }
 
 #[tauri::command]
 pub async fn update_tool(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: String,
     input: ToolConfigInput,
 ) -> Result<ToolState, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<ToolState, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("update_tool"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -1053,33 +1622,54 @@ pub async fn update_tool(
     }
     .await;
     crate::native::diagnostics::log_command("update_tool", __started.elapsed(), &__result);
+    crate::events::emit_command_event(&__event_app, &__event_label, "update_tool", &__result);
     __result
 }
 
 #[tauri::command]
-pub async fn resolve_tool_command(command: String) -> Option<String> {
+pub async fn resolve_tool_command(
+    window: tauri::WebviewWindow,
+    command: String,
+) -> Result<Option<String>, AppError> {
     let __started = std::time::Instant::now();
-    let __result: Option<String> = async move {
-        tauri::async_runtime::spawn_blocking(move || {
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
+    let __result: Result<Option<String>, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("resolve_tool_command"))?;
+        Ok(tauri::async_runtime::spawn_blocking(move || {
             tools::resolve_command(&SystemDetector::new(), &command)
         })
         .await
-        .unwrap_or(None)
+        .unwrap_or(None))
     }
     .await;
-    crate::native::diagnostics::log_command_ok("resolve_tool_command", __started.elapsed());
+    crate::native::diagnostics::log_command("resolve_tool_command", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "resolve_tool_command",
+        &__result,
+    );
     __result
 }
 
 /// 恢复工作上下文：重新启动所选工具并打开项目目录（锁外启动进程，锁内写回恢复状态）。
 #[tauri::command]
 pub async fn restore_workspace_session(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: String,
     tool_id: Option<String>,
 ) -> Result<LaunchResult, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<LaunchResult, AppError> = async move {
+        crate::caller::ensure_caller(
+            &window,
+            crate::caller::policy_for("restore_workspace_session"),
+        )?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<LaunchResult, AppError> {
             let db = app.state::<Database>();
             let launcher = app.state::<SystemLauncher>();
@@ -1120,6 +1710,12 @@ pub async fn restore_workspace_session(
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "restore_workspace_session",
+        &__result,
+    );
     __result
 }
 
@@ -1131,12 +1727,18 @@ pub async fn restore_workspace_session(
 /// 或静默降级；原生成功但本地清理失败时返回带诊断原因的部分成功结果，供前端提示重试。
 #[tauri::command]
 pub async fn delete_session_scoped(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: String,
     scope: DeleteScope,
 ) -> Result<DeleteOutcome, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<DeleteOutcome, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("delete_session_scoped"))?;
+        crate::caller::ensure_delete_scope_label(window.label(), scope)?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<DeleteOutcome, AppError> {
             let db = app.state::<Database>();
             let backend = SystemNativeBackend::new();
@@ -1162,18 +1764,29 @@ pub async fn delete_session_scoped(
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "delete_session_scoped",
+        &__result,
+    );
     __result
 }
 
 /// 枚举某项目在某工具下的原生历史会话（只读，不写入记录；锁外读取工具数据源）。
 #[tauri::command]
 pub async fn list_native_sessions(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     project_id: String,
     tool_id: String,
 ) -> Result<Vec<NativeSessionInfo>, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<Vec<NativeSessionInfo>, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("list_native_sessions"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<Vec<NativeSessionInfo>, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -1190,18 +1803,29 @@ pub async fn list_native_sessions(
     }
     .await;
     crate::native::diagnostics::log_command("list_native_sessions", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "list_native_sessions",
+        &__result,
+    );
     __result
 }
 
 /// 将工具中的原生会话导入本地记录（幂等）；返回数据源状态与同步后的本地会话列表。
 #[tauri::command]
 pub async fn sync_native_sessions(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     project_id: String,
     tool_id: String,
 ) -> Result<native::SyncOutcome, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<native::SyncOutcome, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("sync_native_sessions"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<native::SyncOutcome, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -1219,17 +1843,28 @@ pub async fn sync_native_sessions(
     }
     .await;
     crate::native::diagnostics::log_command("sync_native_sessions", __started.elapsed(), &__result);
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "sync_native_sessions",
+        &__result,
+    );
     __result
 }
 
 /// 在指定项目目录下创建真实原生会话，并（默认）立即在工具中打开。
 #[tauri::command]
 pub async fn create_native_session(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     input: NativeCreateInput,
 ) -> Result<NativeCreateOutcome, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<NativeCreateOutcome, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("create_native_session"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<NativeCreateOutcome, AppError> {
             let db = app.state::<Database>();
             let launcher = app.state::<SystemLauncher>();
@@ -1309,17 +1944,28 @@ pub async fn create_native_session(
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "create_native_session",
+        &__result,
+    );
     __result
 }
 
 /// 恢复某条本地会话对应的原生会话；缺失时如实报错，绝不静默新建。
 #[tauri::command]
 pub async fn restore_native_session(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: String,
 ) -> Result<LaunchResult, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<LaunchResult, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("restore_native_session"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<LaunchResult, AppError> {
             let db = app.state::<Database>();
             let launcher = app.state::<SystemLauncher>();
@@ -1351,19 +1997,30 @@ pub async fn restore_native_session(
         __started.elapsed(),
         &__result,
     );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "restore_native_session",
+        &__result,
+    );
     __result
 }
 
 /// 重命名会话；`sync_native` 为真时同时修改原生标题（不支持则如实报错）。
 #[tauri::command]
 pub async fn rename_native_session(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     id: String,
     display_name: String,
     sync_native: bool,
 ) -> Result<RenameOutcome, AppError> {
     let __started = std::time::Instant::now();
+    let __event_app = window.app_handle().clone();
+    let __event_label = window.label().to_string();
     let __result: Result<RenameOutcome, AppError> = async move {
+        crate::caller::ensure_caller(&window, crate::caller::policy_for("rename_native_session"))?;
+
         tauri::async_runtime::spawn_blocking(move || -> Result<RenameOutcome, AppError> {
             let db = app.state::<Database>();
             let detector = SystemDetector::new();
@@ -1383,6 +2040,12 @@ pub async fn rename_native_session(
     crate::native::diagnostics::log_command(
         "rename_native_session",
         __started.elapsed(),
+        &__result,
+    );
+    crate::events::emit_command_event(
+        &__event_app,
+        &__event_label,
+        "rename_native_session",
         &__result,
     );
     __result

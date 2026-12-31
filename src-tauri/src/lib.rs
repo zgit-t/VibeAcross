@@ -2,9 +2,11 @@ use serde::Serialize;
 use tauri::Manager;
 
 pub mod backup;
+pub mod caller;
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod events;
 pub mod health;
 pub mod launch;
 pub mod migrations;
@@ -39,31 +41,49 @@ pub fn now_iso() -> String {
 
 /// 最小通信示例：接收前端传入的名称并返回问候语。
 #[tauri::command]
-fn greet(name: &str) -> String {
+fn greet(window: tauri::WebviewWindow, name: &str) -> Result<String, error::AppError> {
     let started = std::time::Instant::now();
-    let result = format!("你好，{name}！VibeAcross 的 Rust 后端已就绪。");
-    native::diagnostics::log_command_ok("greet", started.elapsed());
+    let event_app = window.app_handle().clone();
+    let event_label = window.label().to_string();
+    let result: Result<String, error::AppError> = (|| {
+        caller::ensure_caller(&window, caller::policy_for("greet"))?;
+        Ok(format!("你好，{name}！VibeAcross 的 Rust 后端已就绪。"))
+    })();
+    native::diagnostics::log_command("greet", started.elapsed(), &result);
+    events::emit_command_event(&event_app, &event_label, "greet", &result);
     result
 }
 
 /// 返回应用名称、版本与所在平台，供前端展示。
 #[tauri::command]
-fn app_info() -> AppInfo {
+fn app_info(window: tauri::WebviewWindow) -> Result<AppInfo, error::AppError> {
     let started = std::time::Instant::now();
-    let result = AppInfo {
-        name: env!("CARGO_PKG_NAME").to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        platform: std::env::consts::OS.to_string(),
-    };
-    native::diagnostics::log_command_ok("app_info", started.elapsed());
+    let event_app = window.app_handle().clone();
+    let event_label = window.label().to_string();
+    let result: Result<AppInfo, error::AppError> = (|| {
+        caller::ensure_caller(&window, caller::policy_for("app_info"))?;
+        Ok(AppInfo {
+            name: env!("CARGO_PKG_NAME").to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            platform: std::env::consts::OS.to_string(),
+        })
+    })();
+    native::diagnostics::log_command("app_info", started.elapsed(), &result);
+    events::emit_command_event(&event_app, &event_label, "app_info", &result);
     result
 }
 
 /// 使用系统默认程序打开一个 http/https 链接（协议由后端校验；在阻塞线程池执行）。
 #[tauri::command]
-async fn open_external_url(url: String) -> Result<(), error::AppError> {
+async fn open_external_url(
+    window: tauri::WebviewWindow,
+    url: String,
+) -> Result<(), error::AppError> {
     let started = std::time::Instant::now();
+    let event_app = window.app_handle().clone();
+    let event_label = window.label().to_string();
     let result: Result<(), error::AppError> = async move {
+        caller::ensure_caller(&window, caller::policy_for("open_external_url"))?;
         tauri::async_runtime::spawn_blocking(move || shell::open_url(&url))
             .await
             .map_err(|error| {
@@ -72,6 +92,7 @@ async fn open_external_url(url: String) -> Result<(), error::AppError> {
     }
     .await;
     native::diagnostics::log_command("open_external_url", started.elapsed(), &result);
+    events::emit_command_event(&event_app, &event_label, "open_external_url", &result);
     result
 }
 

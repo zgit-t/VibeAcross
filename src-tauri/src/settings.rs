@@ -100,6 +100,47 @@ pub fn get_settings(conn: &Connection) -> Result<AppSettings, AppError> {
     })
 }
 
+/// 悬浮窗仅可修改主题：比较传入设置与当前存储值的非 `theme` 字段（规范化后），
+/// 任一字段不同 → `WINDOW_NOT_ALLOWED`（不落库）。
+///
+/// 由命令层在同一数据库连接内、写入之前调用，与写入共享同一把连接锁。
+pub fn ensure_floating_update_allowed(
+    conn: &Connection,
+    incoming: &AppSettings,
+) -> Result<(), AppError> {
+    let current = get_settings(conn)?;
+    let folder_changed = normalize_folder_for_compare(incoming.default_project_folder.as_deref())
+        != normalize_folder_for_compare(current.default_project_folder.as_deref());
+    let language_changed = normalize_language_for_compare(incoming.language.as_deref())
+        != normalize_language_for_compare(current.language.as_deref());
+    let flags_changed = incoming.show_last_context_on_startup
+        != current.show_last_context_on_startup
+        || incoming.auto_restore_last_context != current.auto_restore_last_context
+        || incoming.auto_update != current.auto_update;
+
+    if folder_changed || language_changed || flags_changed {
+        return Err(AppError::new(
+            "WINDOW_NOT_ALLOWED",
+            "悬浮窗仅可修改主题设置，其它设置请在主窗口修改。",
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_folder_for_compare(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn normalize_language_for_compare(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|raw| normalize_language(raw).unwrap_or_else(|_| raw.to_ascii_lowercase()))
+}
+
 /// 写入应用设置。
 ///
 /// 若 `default_project_folder` 指向不可访问的目录，返回错误且不修改任何设置，

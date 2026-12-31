@@ -139,6 +139,8 @@ pub fn classify_code(code: &str) -> (ErrorKind, bool) {
         "NATIVE_TIMEOUT" | "NATIVE_HTTP_TIMEOUT" | "NATIVE_SERVER_TIMEOUT" => (Timeout, true),
 
         // ---- 校验类 ----
+        // 窗口来源不符合要求：属于调用校验失败，重试同一来源不会成功。
+        "WINDOW_NOT_ALLOWED" | "CONFIRM_REQUIRED_IN_MAIN" => (Validation, false),
         "PROJECT_NAME_EMPTY"
         | "PROJECT_NAME_INVALID"
         | "PROJECT_NAME_INVALID_CHAR"
