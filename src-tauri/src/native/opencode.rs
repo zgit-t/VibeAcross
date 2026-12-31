@@ -63,7 +63,10 @@ fn with_server<T>(
 ) -> Result<T, AppError> {
     diagnostics::info(
         "opencode",
-        &format!("===== 新会话操作开始（VibeAcross {}）=====", env!("CARGO_PKG_VERSION")),
+        &format!(
+            "===== 新会话操作开始（VibeAcross {}）=====",
+            env!("CARGO_PKG_VERSION")
+        ),
     );
     let mut serve = server::start_with_timeout(&ctx.executable, &ctx.working_dir, timeout)?;
     // OpenCode v2 的 `/api/*` 需要 HTTP Basic 认证；经典版本忽略该头。
@@ -302,7 +305,10 @@ fn resolve_routes(
 ) -> Result<SessionRoutes, AppError> {
     match detect_v2_server(port, authorization, timeout) {
         V2Probe::Yes => {
-            diagnostics::info("opencode", "接口判定：命中 /api/info，使用 v2 接口（/api/session）");
+            diagnostics::info(
+                "opencode",
+                "接口判定：命中 /api/info，使用 v2 接口（/api/session）",
+            );
             return Ok(SessionRoutes::v2());
         }
         V2Probe::Unauthorized => {
@@ -319,7 +325,10 @@ fn resolve_routes(
     }
     match discover_routes_from_doc(port, authorization, timeout) {
         Ok(Some(routes)) => {
-            diagnostics::info("opencode", &format!("接口判定：依据 /doc 使用 {}", routes.label()));
+            diagnostics::info(
+                "opencode",
+                &format!("接口判定：依据 /doc 使用 {}", routes.label()),
+            );
             Ok(routes)
         }
         Ok(None) => {
@@ -335,7 +344,10 @@ fn resolve_routes(
         Err(error) => {
             diagnostics::info(
                 "opencode",
-                &format!("接口判定：/doc 不可用（[{}]），回退经典接口（/session）", error.code),
+                &format!(
+                    "接口判定：/doc 不可用（[{}]），回退经典接口（/session）",
+                    error.code
+                ),
             );
             Ok(SessionRoutes::classic())
         }
@@ -436,7 +448,11 @@ fn create_at_timed(
 /// 两套接口的目录传递方式不同：经典接口用查询参数 `directory`，v2 用请求体
 /// `location.directory`；标题在两套接口中均作为请求体的 `title` 传入（v2 的创建
 /// 请求体同样接受可选的 `title`）。
-fn create_request(routes: SessionRoutes, working_dir: &str, title: Option<&str>) -> (String, String) {
+fn create_request(
+    routes: SessionRoutes,
+    working_dir: &str,
+    title: Option<&str>,
+) -> (String, String) {
     let title = title.map(str::trim).filter(|value| !value.is_empty());
     match routes.api {
         SessionApi::Classic => (
@@ -494,7 +510,10 @@ pub fn list(ctx: &ToolContext) -> Result<Vec<NativeSessionInfo>, AppError> {
     let mut items = Vec::new();
     for entry in array {
         if let Some(info) = parse_info(entry) {
-            if directory_matches(&ctx.working_dir.to_string_lossy(), info.directory.as_deref()) {
+            if directory_matches(
+                &ctx.working_dir.to_string_lossy(),
+                info.directory.as_deref(),
+            ) {
                 items.push(info);
             }
         }
@@ -646,11 +665,7 @@ pub fn delete(ctx: &ToolContext, native_id: &str) -> Result<(), AppError> {
 }
 
 #[cfg(test)]
-fn delete_at(
-    port: u16,
-    authorization: Option<&str>,
-    native_id: &str,
-) -> Result<(), AppError> {
+fn delete_at(port: u16, authorization: Option<&str>, native_id: &str) -> Result<(), AppError> {
     delete_at_timed(port, authorization, native_id, DEFAULT_OP_TIMEOUT)
 }
 
@@ -733,7 +748,10 @@ fn http_failure(
             response.status
         ),
     );
-    let mut message = format!("{action}失败（HTTP {}，请求 {method} {path}）。", response.status);
+    let mut message = format!(
+        "{action}失败（HTTP {}，请求 {method} {path}）。",
+        response.status
+    );
     if let Some(allow) = response.header("Allow") {
         message.push_str(&format!("服务允许的方法：{allow}。"));
     }
@@ -741,7 +759,10 @@ fn http_failure(
     if !detail.is_empty() {
         message.push_str(&format!("服务响应：{detail}"));
     }
-    message.push_str(&format!("（诊断日志：{}）", diagnostics::log_path().display()));
+    message.push_str(&format!(
+        "（诊断日志：{}）",
+        diagnostics::log_path().display()
+    ));
     AppError::new(code, message)
 }
 
@@ -749,7 +770,13 @@ fn http_failure(
 fn sanitize_detail(body: &str) -> String {
     let flattened = body
         .chars()
-        .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|c| !c.is_control())
         .collect::<String>();
     let collapsed = flattened.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -857,7 +884,8 @@ mod tests {
         authorization: Option<String>,
     }
 
-    type Handler = Box<dyn Fn(&str, &str, &str) -> (u16, Vec<(String, String)>, String) + Send + Sync>;
+    type Handler =
+        Box<dyn Fn(&str, &str, &str) -> (u16, Vec<(String, String)>, String) + Send + Sync>;
 
     /// 极简 mock HTTP 服务：按处理器返回响应，并记录收到的请求。
     struct MockServer {
@@ -908,7 +936,9 @@ mod tests {
         }
     }
 
-    fn read_request(stream: &TcpStream) -> std::io::Result<(String, String, String, Option<String>)> {
+    fn read_request(
+        stream: &TcpStream,
+    ) -> std::io::Result<(String, String, String, Option<String>)> {
         let mut reader = BufReader::new(stream.try_clone()?);
         let mut request_line = String::new();
         reader.read_line(&mut request_line)?;
@@ -1016,7 +1046,11 @@ mod tests {
             "经典接口应按查询参数指定目录：{}",
             request.path
         );
-        assert!(request.body.contains("标题"), "标题应写入请求体：{}", request.body);
+        assert!(
+            request.body.contains("标题"),
+            "标题应写入请求体：{}",
+            request.body
+        );
     }
 
     #[test]
@@ -1035,7 +1069,11 @@ mod tests {
                         .to_string(),
                 );
             }
-            (405, vec![("Allow".to_string(), "GET".to_string())], "nope".to_string())
+            (
+                405,
+                vec![("Allow".to_string(), "GET".to_string())],
+                "nope".to_string(),
+            )
         });
 
         let info = create_at(server.port, None, r"C:\proj", None).unwrap();
@@ -1067,7 +1105,11 @@ mod tests {
             "应保留服务响应正文：{}",
             error.message
         );
-        assert!(error.message.contains("Allow"), "应保留 Allow 头：{}", error.message);
+        assert!(
+            error.message.contains("Allow"),
+            "应保留 Allow 头：{}",
+            error.message
+        );
     }
 
     #[test]
@@ -1129,7 +1171,9 @@ mod tests {
             (500, vec![], "unexpected".to_string())
         });
 
-        assert!(get_at(server.port, None, r"C:\proj", "ses_x").unwrap().is_some());
+        assert!(get_at(server.port, None, r"C:\proj", "ses_x")
+            .unwrap()
+            .is_some());
         assert!(rename_at(server.port, None, "ses_x", "新标题").is_ok());
         assert!(delete_at(server.port, None, "ses_x").is_ok());
     }
@@ -1219,13 +1263,20 @@ mod tests {
                         .to_string(),
                 );
             }
-            (405, vec![("Allow".to_string(), "GET".to_string())], "nope".to_string())
+            (
+                405,
+                vec![("Allow".to_string(), "GET".to_string())],
+                "nope".to_string(),
+            )
         });
 
         let info = create_at(server.port, None, r"D:\test", None).unwrap();
         assert_eq!(info.native_id, "ses_classic");
         assert!(
-            server.last().path.starts_with("/session?directory=D%3A%5Ctest"),
+            server
+                .last()
+                .path
+                .starts_with("/session?directory=D%3A%5Ctest"),
             "经典接口应按查询参数传递 Windows 目录：{}",
             server.last().path
         );
@@ -1248,7 +1299,11 @@ mod tests {
                 );
             }
             // 经典 /session 在 v2 上已移除，服务落到静态处理器返回 405。
-            (405, vec![("Allow".to_string(), "GET".to_string())], "Method Not Allowed".to_string())
+            (
+                405,
+                vec![("Allow".to_string(), "GET".to_string())],
+                "Method Not Allowed".to_string(),
+            )
         });
 
         let info = create_at(server.port, None, r"D:\test", Some("标题")).unwrap();
@@ -1263,7 +1318,10 @@ mod tests {
         );
         // 目录经请求体 location.directory 传递，且 JSON 正确转义 Windows 反斜杠。
         let parsed: Value = serde_json::from_str(&request.body).unwrap();
-        assert_eq!(parsed["location"]["directory"], serde_json::json!(r"D:\test"));
+        assert_eq!(
+            parsed["location"]["directory"],
+            serde_json::json!(r"D:\test")
+        );
         assert_eq!(parsed["title"], serde_json::json!("标题"));
     }
 
@@ -1312,7 +1370,11 @@ mod tests {
 
         let error = create_at(server.port, None, r"D:\test", None).unwrap_err();
         assert_eq!(error.code, "NATIVE_CREATE_FAILED");
-        assert!(error.message.contains("POST /api/session"), "{}", error.message);
+        assert!(
+            error.message.contains("POST /api/session"),
+            "{}",
+            error.message
+        );
         assert!(error.message.contains("405"), "{}", error.message);
         // 绝不因 405 切换接口 / 重试，避免产生重复会话。
         let creates = server
@@ -1344,10 +1406,16 @@ mod tests {
             if method == "DELETE" && path == "/api/session/ses_x" {
                 return (204, vec![], String::new());
             }
-            (405, vec![("Allow".to_string(), "GET".to_string())], "nope".to_string())
+            (
+                405,
+                vec![("Allow".to_string(), "GET".to_string())],
+                "nope".to_string(),
+            )
         });
 
-        assert!(get_at(server.port, None, r"C:\proj", "ses_x").unwrap().is_some());
+        assert!(get_at(server.port, None, r"C:\proj", "ses_x")
+            .unwrap()
+            .is_some());
         assert!(rename_at(server.port, None, "ses_x", "新标题").is_ok());
         assert!(delete_at(server.port, None, "ses_x").is_ok());
     }
@@ -1442,7 +1510,11 @@ mod tests {
                         .to_string(),
                 );
             }
-            (405, vec![("Allow".to_string(), "GET".to_string())], "nope".to_string())
+            (
+                405,
+                vec![("Allow".to_string(), "GET".to_string())],
+                "nope".to_string(),
+            )
         });
 
         let error = create_at(server.port, None, r"D:\test", None).unwrap_err();
@@ -1475,7 +1547,11 @@ mod tests {
                         .to_string(),
                 );
             }
-            (405, vec![("Allow".to_string(), "GET".to_string())], "nope".to_string())
+            (
+                405,
+                vec![("Allow".to_string(), "GET".to_string())],
+                "nope".to_string(),
+            )
         });
 
         let authorization = http::basic_authorization("opencode", "whatever");

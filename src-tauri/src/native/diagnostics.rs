@@ -231,7 +231,11 @@ fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
         return None;
     }
     let hay = haystack.as_bytes();
-    let lower_needle: Vec<u8> = needle.as_bytes().iter().map(u8::to_ascii_lowercase).collect();
+    let lower_needle: Vec<u8> = needle
+        .as_bytes()
+        .iter()
+        .map(u8::to_ascii_lowercase)
+        .collect();
     for start in 0..=hay.len() - lower_needle.len() {
         if hay[start..start + lower_needle.len()]
             .iter()
@@ -280,7 +284,13 @@ fn redact_users_segment(text: &str) -> String {
 pub fn summary(body: &str, limit: usize) -> String {
     let flattened = body
         .chars()
-        .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|c| !c.is_control())
         .collect::<String>();
     let collapsed = flattened.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -421,7 +431,10 @@ pub fn suggested_file_name() -> String {
 /// - 先在同目录写入临时文件再原子替换，避免留下损坏的半成品。
 pub fn export_to(target: &Path, overwrite: bool) -> Result<u64, AppError> {
     if target.as_os_str().is_empty() {
-        return Err(AppError::new("DIAGNOSTICS_TARGET_INVALID", "未指定导出文件路径。"));
+        return Err(AppError::new(
+            "DIAGNOSTICS_TARGET_INVALID",
+            "未指定导出文件路径。",
+        ));
     }
     if target.is_dir() {
         return Err(AppError::new(
@@ -489,13 +502,19 @@ mod tests {
 
     #[test]
     fn summary_keeps_short_text_intact() {
-        assert_eq!(summary("HTTP 405 Method Not Allowed", 300), "HTTP 405 Method Not Allowed");
+        assert_eq!(
+            summary("HTTP 405 Method Not Allowed", 300),
+            "HTTP 405 Method Not Allowed"
+        );
     }
 
     #[test]
     fn log_state_reports_path_without_creating_file() {
         let state = log_state();
-        assert!(state.path.to_string_lossy().ends_with("vibeacross-opencode.log"));
+        assert!(state
+            .path
+            .to_string_lossy()
+            .ends_with("vibeacross-opencode.log"));
         if !state.exists {
             assert_eq!(state.size_bytes, 0);
         }
@@ -507,14 +526,22 @@ mod tests {
         assert!(!should_write(LogLevel::Info, false));
         assert!(should_write(LogLevel::Warn, false));
         assert!(should_write(LogLevel::Error, false));
-        for level in [LogLevel::Debug, LogLevel::Info, LogLevel::Warn, LogLevel::Error] {
+        for level in [
+            LogLevel::Debug,
+            LogLevel::Info,
+            LogLevel::Warn,
+            LogLevel::Error,
+        ] {
             assert!(should_write(level, true), "verbose 开启后应全部写入");
         }
     }
 
     #[test]
     fn command_lines_follow_agreed_format_and_levels() {
-        assert_eq!(command_ok_line("list_projects", 12), "cmd=list_projects elapsed_ms=12 ok");
+        assert_eq!(
+            command_ok_line("list_projects", 12),
+            "cmd=list_projects elapsed_ms=12 ok"
+        );
         assert_eq!(
             command_err_line("launch_project", 34, "NATIVE_TIMEOUT", ErrorKind::Timeout),
             "cmd=launch_project elapsed_ms=34 err=NATIVE_TIMEOUT kind=timeout"

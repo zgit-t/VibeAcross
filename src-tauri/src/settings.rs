@@ -104,10 +104,7 @@ pub fn get_settings(conn: &Connection) -> Result<AppSettings, AppError> {
 ///
 /// 若 `default_project_folder` 指向不可访问的目录，返回错误且不修改任何设置，
 /// 保证原有的有效设置不被打乱。
-pub fn update_settings(
-    conn: &Connection,
-    incoming: AppSettings,
-) -> Result<AppSettings, AppError> {
+pub fn update_settings(conn: &Connection, incoming: AppSettings) -> Result<AppSettings, AppError> {
     // 先整体校验，再落库，避免出现半写入状态。
     let folder = match incoming.default_project_folder.as_deref() {
         Some(raw) if !raw.trim().is_empty() => Some(normalize_existing_dir(raw)?),
@@ -135,7 +132,11 @@ pub fn update_settings(
 
     write_setting(conn, KEY_DEFAULT_FOLDER, folder.as_deref())?;
     write_setting(conn, KEY_THEME, theme.as_deref())?;
-    write_flag_explicit(conn, KEY_SHOW_LAST_CONTEXT, incoming.show_last_context_on_startup)?;
+    write_flag_explicit(
+        conn,
+        KEY_SHOW_LAST_CONTEXT,
+        incoming.show_last_context_on_startup,
+    )?;
     write_flag(conn, KEY_AUTO_RESTORE, incoming.auto_restore_last_context)?;
     write_setting(conn, KEY_LANGUAGE, language.as_deref())?;
     write_flag(conn, KEY_AUTO_UPDATE, incoming.auto_update)?;

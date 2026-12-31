@@ -230,10 +230,13 @@ pub fn classify_code(code: &str) -> (ErrorKind, bool) {
         | "RESTORE_REPLACE_FAILED"
         | "RESTORE_SIDECAR_FAILED"
         | "DIR_DELETE_FAILED" => (External, true),
-        "NATIVE_RESPONSE" | "BACKUP_CORRUPTED" | "BACKUP_FAILED" | "RESTORE_FAILED"
-        | "RESTORE_PROTECTIVE_BACKUP_FAILED" | "RESTORE_VERIFY_FAILED" | "RESTORE_ROLLBACK_FAILED" => {
-            (External, false)
-        }
+        "NATIVE_RESPONSE"
+        | "BACKUP_CORRUPTED"
+        | "BACKUP_FAILED"
+        | "RESTORE_FAILED"
+        | "RESTORE_PROTECTIVE_BACKUP_FAILED"
+        | "RESTORE_VERIFY_FAILED"
+        | "RESTORE_ROLLBACK_FAILED" => (External, false),
 
         // ---- 其余为内部错误 ----
         "DB_ERROR" | "DB_LOCK_FAILED" => (Internal, true),
@@ -314,20 +317,41 @@ mod tests {
             (ErrorKind::Partial, "partial"),
         ];
         for (kind, expected) in cases {
-            assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{expected}\""));
+            assert_eq!(
+                serde_json::to_string(&kind).unwrap(),
+                format!("\"{expected}\"")
+            );
             assert_eq!(kind.as_str(), expected);
         }
     }
 
     #[test]
     fn classifies_representative_codes_and_falls_back_to_internal() {
-        assert_eq!(classify_code("PROJECT_NAME_EMPTY"), (ErrorKind::Validation, false));
-        assert_eq!(classify_code("PROJECT_NOT_FOUND"), (ErrorKind::NotFound, false));
-        assert_eq!(classify_code("NATIVE_SERVER_TIMEOUT"), (ErrorKind::Timeout, true));
-        assert_eq!(classify_code("TOOL_NOT_READY"), (ErrorKind::Unavailable, true));
+        assert_eq!(
+            classify_code("PROJECT_NAME_EMPTY"),
+            (ErrorKind::Validation, false)
+        );
+        assert_eq!(
+            classify_code("PROJECT_NOT_FOUND"),
+            (ErrorKind::NotFound, false)
+        );
+        assert_eq!(
+            classify_code("NATIVE_SERVER_TIMEOUT"),
+            (ErrorKind::Timeout, true)
+        );
+        assert_eq!(
+            classify_code("TOOL_NOT_READY"),
+            (ErrorKind::Unavailable, true)
+        );
         assert_eq!(classify_code("LAUNCH_FAILED"), (ErrorKind::External, true));
-        assert_eq!(classify_code("NATIVE_RESPONSE"), (ErrorKind::External, false));
-        assert_eq!(classify_code("SOME_FUTURE_CODE"), (ErrorKind::Internal, false));
+        assert_eq!(
+            classify_code("NATIVE_RESPONSE"),
+            (ErrorKind::External, false)
+        );
+        assert_eq!(
+            classify_code("SOME_FUTURE_CODE"),
+            (ErrorKind::Internal, false)
+        );
         // 超时类必须可重试；校验类一律不可重试。
         assert!(classify_code("NATIVE_HTTP_TIMEOUT").1);
         assert!(!classify_code("PATH_EMPTY").1);
@@ -337,7 +361,10 @@ mod tests {
     fn detail_is_not_part_of_display_or_message() {
         let error = AppError::new("DB_ERROR", "数据库操作失败，请稍后重试。")
             .with_detail("SQLITE_BUSY: database is locked");
-        assert_eq!(error.detail.as_deref(), Some("SQLITE_BUSY: database is locked"));
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("SQLITE_BUSY: database is locked")
+        );
         let displayed = format!("{error}");
         assert!(!displayed.contains("SQLITE_BUSY"), "detail 不进默认展示");
         assert_eq!(error.message, "数据库操作失败，请稍后重试。");
@@ -356,6 +383,9 @@ mod tests {
         let error: AppError = sqlite.into();
         assert_eq!(error.code, "DB_ERROR");
         assert_eq!(error.message, "数据库操作失败，请稍后重试。");
-        assert!(error.detail.unwrap_or_default().contains("database is locked"));
+        assert!(error
+            .detail
+            .unwrap_or_default()
+            .contains("database is locked"));
     }
 }

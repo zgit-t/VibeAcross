@@ -41,7 +41,6 @@ pub struct ServeHandle {
     pub password: Option<String>,
 }
 
-
 impl ServeHandle {
     /// 可靠终止服务及其子进程树。
     pub fn terminate(&mut self) {
@@ -134,7 +133,10 @@ pub fn start_with_timeout(
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            diagnostics::error("server", &format!("服务启动超时（GET /global/health 未返回 200）；port={port}"));
+            diagnostics::error(
+                "server",
+                &format!("服务启动超时（GET /global/health 未返回 200）；port={port}"),
+            );
             handle.terminate();
             return Err(AppError::new(
                 "NATIVE_SERVER_TIMEOUT",
@@ -152,12 +154,18 @@ pub fn start_with_timeout(
             probe_timeout,
         ) {
             if response.status == 200 {
-                diagnostics::info("server", &format!("服务就绪：GET /global/health -> HTTP 200；port={port}"));
+                diagnostics::info(
+                    "server",
+                    &format!("服务就绪：GET /global/health -> HTTP 200；port={port}"),
+                );
                 break;
             }
         }
         if Instant::now() >= deadline {
-            diagnostics::error("server", &format!("服务启动超时（GET /global/health 未返回 200）；port={port}"));
+            diagnostics::error(
+                "server",
+                &format!("服务启动超时（GET /global/health 未返回 200）；port={port}"),
+            );
             handle.terminate();
             return Err(AppError::new(
                 "NATIVE_SERVER_TIMEOUT",
@@ -180,7 +188,10 @@ pub fn start_with_timeout(
         Some(actual) if actual != &password => {
             diagnostics::info("server", "服务口令来源：服务输出（server password）");
         }
-        _ => diagnostics::info("server", "服务口令来源：环境变量（OPENCODE_SERVER_PASSWORD）"),
+        _ => diagnostics::info(
+            "server",
+            "服务口令来源：环境变量（OPENCODE_SERVER_PASSWORD）",
+        ),
     }
     Ok(handle)
 }
@@ -200,10 +211,7 @@ fn effective_password(fallback: &str, captured: &Arc<Mutex<Option<String>>>) -> 
 }
 
 /// 在后台线程中逐行读取服务输出，提取 `server password <口令>`。
-fn spawn_password_reader<R: Read + Send + 'static>(
-    stream: R,
-    sink: Arc<Mutex<Option<String>>>,
-) {
+fn spawn_password_reader<R: Read + Send + 'static>(stream: R, sink: Arc<Mutex<Option<String>>>) {
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines() {
             let Ok(line) = line else { break };
@@ -270,7 +278,10 @@ mod tests {
             parse_password_line("Server Password \"cafe\""),
             Some("cafe".to_string())
         );
-        assert_eq!(parse_password_line("server listening on http://127.0.0.1:4096"), None);
+        assert_eq!(
+            parse_password_line("server listening on http://127.0.0.1:4096"),
+            None
+        );
         assert_eq!(parse_password_line("server password"), None);
     }
 
@@ -288,4 +299,3 @@ mod tests {
         assert_eq!(effective_password("fallback", &empty), "fallback");
     }
 }
-

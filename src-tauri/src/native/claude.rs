@@ -347,9 +347,7 @@ pub(crate) fn cwd_matches_project(
         _ => project_dir
             .file_name()
             .and_then(|value| value.to_str())
-            .map(|name| {
-                name.eq_ignore_ascii_case(&encode_dir_name(&working_dir.to_string_lossy()))
-            })
+            .map(|name| name.eq_ignore_ascii_case(&encode_dir_name(&working_dir.to_string_lossy())))
             .unwrap_or(false),
     }
 }
@@ -539,9 +537,6 @@ mod tests {
             encode_dir_name(r"D:\works\VibeAcross"),
             "D--works-VibeAcross"
         );
-        assert_eq!(
-            encode_dir_name("/Users/me/proj"),
-            "-Users-me-proj"
-        );
+        assert_eq!(encode_dir_name("/Users/me/proj"), "-Users-me-proj");
     }
 }
