@@ -1,6 +1,6 @@
 .spinner {
   flex-shrink: 0;
-  color: var(--color-accent);
+  color: var(--accent);
   animation: spin 0.8s linear infinite;
 }
 

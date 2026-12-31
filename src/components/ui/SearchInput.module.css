@@ -8,57 +8,43 @@
 
 .icon {
   position: absolute;
-  left: var(--space-3);
-  color: var(--color-text-muted);
+  left: 10px;
+  z-index: 1;
+  color: var(--text-tertiary);
   pointer-events: none;
 }
 
-.input {
-  width: 100%;
-  height: 32px;
-  padding: 0 var(--space-7) 0 var(--space-6);
-  color: var(--color-text);
-  background: var(--color-panel);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  font-size: var(--font-size-sm);
-  outline: none;
-  transition: border-color var(--transition-fast);
-}
-
-.input::placeholder {
-  color: var(--color-text-muted);
-}
-
-.input:hover {
-  border-color: var(--color-border-strong);
-}
-
-.input:focus {
-  border-color: var(--color-accent);
+.wrapper .input {
+  padding-right: 36px;
+  padding-left: 34px;
 }
 
 /* 隐藏 search 类型默认的清除按钮 */
-.input::-webkit-search-cancel-button {
+.wrapper .input::-webkit-search-cancel-button {
   display: none;
 }
 
 .clear {
   position: absolute;
-  right: var(--space-2);
+  right: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 
 .clear:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.clear:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }

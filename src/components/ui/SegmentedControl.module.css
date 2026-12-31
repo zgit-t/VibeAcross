@@ -3,8 +3,8 @@
   flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
-  background: var(--color-panel-alt);
-  border: 1px solid var(--color-border);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
 
@@ -13,27 +13,44 @@
   align-items: center;
   gap: var(--space-2);
   border: none;
-  border-radius: calc(var(--radius-md) - 2px);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--text-secondary);
+  font-family: inherit;
   font-weight: 500;
   cursor: pointer;
   transition: background-color var(--transition-fast),
     color var(--transition-fast);
 }
 
-.segment:hover {
-  color: var(--color-text);
+.segment:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.segment:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.segment:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
 }
 
 .selected {
-  background: var(--color-panel);
-  color: var(--color-text);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+  outline: 1px solid var(--border);
 }
 
-.selected:hover {
-  color: var(--color-text);
+.selected:hover:not(:disabled) {
+  color: var(--text);
+}
+
+/* OLED 无阴影：选中态改用 border-strong 描边（D1.8 §1.5）。 */
+:global(:root[data-theme="oled"]) .selected {
+  outline-color: var(--border-strong);
 }
 
 .icon {
@@ -49,6 +66,6 @@
 
 .md .segment {
   height: 28px;
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-3);
   font-size: var(--font-size-sm);
 }

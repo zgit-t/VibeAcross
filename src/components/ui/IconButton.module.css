@@ -1,39 +1,56 @@
 .button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--text-secondary);
   cursor: pointer;
   transition: background-color var(--transition-fast),
     color var(--transition-fast);
 }
 
+/* 热区扩展到 40×40，不改变视觉尺寸（D1.8 §1.5）。 */
+.button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
 .button:hover:not(:disabled) {
-  background: var(--color-hover);
-  color: var(--color-text);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.button:active:not(:disabled) {
+  background: var(--surface-active);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 .button:disabled {
-  opacity: 0.5;
+  color: var(--text-disabled);
   cursor: not-allowed;
 }
 
 .active {
-  background: var(--color-selected);
-  color: var(--color-accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .active:hover:not(:disabled) {
-  background: var(--color-selected);
-  color: var(--color-accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .sm {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
 }
 
 .md {

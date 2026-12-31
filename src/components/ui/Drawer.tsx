@@ -1,9 +1,10 @@
 import { X } from "lucide-react";
-import { useEffect } from "react";
+import { useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n/translate";
 import { IconButton } from "./IconButton";
+import { useFocusTrap } from "./useFocusTrap";
 import styles from "./Drawer.module.css";
 
 interface DrawerProps {
@@ -15,7 +16,10 @@ interface DrawerProps {
   footer?: ReactNode;
 }
 
-/** 右侧抽屉面板，用于展示详情与执行次要操作。 */
+/**
+ * 右侧抽屉（D1.8 §1.5）：宽 440、surface-raised + 左描边 + shadow-2，
+ * 头部 56、底部操作条 64；焦点陷阱与关闭归还。
+ */
 export function Drawer({
   open,
   title,
@@ -24,23 +28,10 @@ export function Drawer({
   children,
   footer,
 }: DrawerProps) {
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    }
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = originalOverflow;
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [open, onClose]);
+  const panelRef = useRef<HTMLElement>(null);
+  const titleId = useId();
+
+  useFocusTrap(open, panelRef, { onEscape: onClose });
 
   if (!open) {
     return null;
@@ -56,14 +47,18 @@ export function Drawer({
       }}
     >
       <aside
+        ref={panelRef}
         className={styles.panel}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={titleId}
+        tabIndex={-1}
       >
         <header className={styles.header}>
           <div className={styles.heading}>
-            <h2 className={styles.title}>{title}</h2>
+            <h2 id={titleId} className={styles.title}>
+              {title}
+            </h2>
             {subtitle && <p className={styles.subtitle}>{subtitle}</p>}
           </div>
           <IconButton label={t("common.close")} size="sm" onClick={onClose}>

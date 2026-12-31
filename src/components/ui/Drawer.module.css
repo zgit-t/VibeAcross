@@ -4,17 +4,20 @@
   z-index: var(--z-drawer);
   display: flex;
   justify-content: flex-end;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--overlay);
+  animation: fadeIn var(--transition-base);
 }
 
 .panel {
   display: flex;
   flex-direction: column;
-  width: min(440px, 100%);
+  width: min(440px, calc(100vw - 24px));
   height: 100%;
-  background: var(--color-panel);
-  border-left: 1px solid var(--color-border);
-  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.28));
+  background: var(--surface-raised);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
+  outline: none;
+  animation: slideIn var(--transition-base);
 }
 
 .header {
@@ -22,8 +25,9 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border-bottom: 1px solid var(--color-border);
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
 }
 
 .heading {
@@ -35,33 +39,54 @@
 
 .title {
   margin: 0;
-  color: var(--color-text);
+  color: var(--text);
   font-size: var(--font-size-lg);
   font-weight: 600;
+  line-height: 24px;
   word-break: break-word;
 }
 
 .subtitle {
   margin: 0;
-  color: var(--color-text-muted);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   word-break: break-all;
 }
 
 .body {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-4);
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--space-4);
+  overflow-y: auto;
+  padding: var(--space-6);
 }
 
 .footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--color-border);
+  min-height: 64px;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(16px);
+  }
+  to {
+    transform: translateX(0);
+  }
 }

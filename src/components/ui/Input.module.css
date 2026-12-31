@@ -1,0 +1,41 @@
+.input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  outline: none;
+  transition: border-color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.input:focus {
+  border-color: var(--border-strong);
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.input.invalid,
+.input.invalid:hover:not(:disabled),
+.input.invalid:focus {
+  border-color: var(--danger);
+}
+
+.input:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-active);
+  border-color: var(--border);
+  cursor: not-allowed;
+}

@@ -2,7 +2,7 @@
   display: flex;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-size: var(--font-size-sm);
 }
@@ -16,52 +16,47 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .title {
+  color: var(--text);
   font-weight: 600;
 }
 
 .body {
-  color: var(--color-text-secondary);
+  color: var(--text-secondary);
 }
 
 .info {
-  background: var(--color-accent-soft);
-  border-color: transparent;
-  color: var(--color-text);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .info .icon {
-  color: var(--color-accent);
+  color: var(--accent);
 }
 
 .warning {
-  background: var(--color-warning-soft);
-  border-color: transparent;
-  color: var(--color-text);
+  background: var(--warning-soft);
 }
 
 .warning .icon {
-  color: var(--color-warning);
+  color: var(--warning);
 }
 
 .danger {
-  background: var(--color-danger-soft);
-  border-color: transparent;
-  color: var(--color-text);
+  background: var(--danger-soft);
 }
 
 .danger .icon {
-  color: var(--color-danger);
+  color: var(--danger);
 }
 
 .success {
-  background: var(--color-success-soft);
-  border-color: transparent;
-  color: var(--color-text);
+  background: var(--success-soft);
 }
 
 .success .icon {
-  color: var(--color-success);
+  color: var(--success);
 }

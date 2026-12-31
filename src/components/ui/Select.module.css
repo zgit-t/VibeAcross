@@ -1,0 +1,58 @@
+.wrapper {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.select {
+  appearance: none;
+  width: 100%;
+  height: 36px;
+  padding: 0 32px 0 10px;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  cursor: pointer;
+  outline: none;
+  transition: border-color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.select:focus {
+  border-color: var(--border-strong);
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.select.invalid,
+.select.invalid:hover:not(:disabled),
+.select.invalid:focus {
+  border-color: var(--danger);
+}
+
+.select:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-active);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+.chevron {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  color: var(--text-secondary);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.select:disabled + .chevron {
+  color: var(--text-disabled);
+}

@@ -6,7 +6,7 @@
   align-items: center;
   justify-content: center;
   padding: var(--space-6);
-  background: var(--color-overlay);
+  background: var(--overlay);
   animation: fadeIn var(--transition-base);
 }
 
@@ -15,20 +15,20 @@
   flex-direction: column;
   width: 100%;
   max-height: calc(100vh - var(--space-8) * 2);
-  background: var(--color-panel);
-  border: 1px solid var(--color-border);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-2);
   outline: none;
   animation: slideUp var(--transition-base);
 }
 
 .sm {
-  max-width: 380px;
+  max-width: 440px;
 }
 
 .md {
-  max-width: 520px;
+  max-width: 540px;
 }
 
 .lg {
@@ -40,8 +40,36 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
+}
+
+.headerLead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+
+.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.info {
+  background: var(--info-soft);
+  color: var(--info);
 }
 
 .heading {
@@ -49,23 +77,28 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+  padding-top: var(--space-1);
 }
 
 .title {
+  color: var(--text);
   font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: 24px;
   word-break: break-word;
 }
 
 .description {
-  color: var(--color-text-secondary);
+  color: var(--text-secondary);
   font-size: var(--font-size-sm);
+  line-height: 20px;
   word-break: break-word;
 }
 
 .body {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-5);
+  padding: var(--space-6);
 }
 
 .footer {
@@ -73,8 +106,9 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-5);
-  border-top: 1px solid var(--color-border);
+  min-height: 64px;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
 }
 
 @keyframes fadeIn {

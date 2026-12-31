@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const tokensCss = readFileSync("src/styles/tokens.css", "utf8");
@@ -235,6 +235,34 @@ describe("tokens.css 冻结色板（D1.8 §1.2）", () => {
   it("prefers-reduced-motion 下关闭过渡时长", () => {
     expect(tokensCss).toMatch(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*--transition-theme:\s*0ms/,
+    );
+  });
+});
+
+/**
+ * 基础组件样式约束（D1.8 §1 / Stage 3 工作项 2）：
+ * 不硬编码颜色、不使用旧兼容别名，所有颜色均来自冻结语义令牌。
+ */
+const uiCssFiles = readdirSync("src/components/ui").filter((file) =>
+  file.endsWith(".css"),
+);
+
+describe("组件样式令牌约束", () => {
+  it("存在待校验的组件样式文件", () => {
+    expect(uiCssFiles.length).toBeGreaterThan(0);
+  });
+
+  it.each(uiCssFiles)("%s 仅引用语义令牌（无硬编码颜色 / 旧别名）", (file) => {
+    const css = readFileSync(`src/components/ui/${file}`, "utf8");
+    expect(css, `${file} 未引用任何令牌变量`).toMatch(/var\(--/);
+    expect(css, `${file} 存在十六进制颜色`).not.toMatch(
+      /#[0-9a-fA-F]{3,8}\b/,
+    );
+    expect(css, `${file} 存在 rgb/hsl 颜色函数`).not.toMatch(
+      /\b(?:rgba?|hsla?)\(/,
+    );
+    expect(css, `${file} 使用了旧 --color-* 兼容别名`).not.toMatch(
+      /--color-[a-z0-9-]+/,
     );
   });
 });

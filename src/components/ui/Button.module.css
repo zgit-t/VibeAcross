@@ -3,18 +3,47 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  border: 1px solid transparent;
+  border: 1px solid var(--btn-border);
   border-radius: var(--radius-md);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-family: inherit;
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--transition-fast),
     border-color var(--transition-fast), color var(--transition-fast);
 }
 
+.button:hover:not(:disabled) {
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+  color: var(--btn-hover-fg, var(--btn-fg));
+}
+
+.button:active:not(:disabled) {
+  background: var(--btn-active-bg);
+  border-color: var(--btn-active-border);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
 .button:disabled {
-  opacity: 0.5;
+  background: var(--surface-active);
+  border-color: var(--border);
+  color: var(--text-disabled);
   cursor: not-allowed;
+}
+
+.button[data-loading="true"]:disabled {
+  background: var(--btn-bg);
+  border-color: var(--btn-border);
+  color: var(--btn-fg);
+  cursor: progress;
 }
 
 .icon {
@@ -22,62 +51,98 @@
   align-items: center;
 }
 
+.spinner {
+  flex-shrink: 0;
+  animation: spin 0.8s linear infinite;
+}
+
 .fullWidth {
   width: 100%;
 }
 
-/* 尺寸 */
+/* 尺寸：D1.8 §1.5 主按钮高 36（窄窗 32） */
 .sm {
-  height: 28px;
+  height: 32px;
   padding: 0 var(--space-3);
   font-size: var(--font-size-sm);
 }
 
 .md {
-  height: 32px;
-  padding: 0 var(--space-4);
+  height: 36px;
+  padding: 0 14px;
   font-size: var(--font-size-md);
 }
 
-/* 变体 */
+/* 变体：只通过语义令牌取色 */
 .primary {
-  background: var(--color-accent);
-  color: var(--color-accent-contrast);
-  border-color: var(--color-accent);
-}
-
-.primary:hover:not(:disabled) {
-  background: var(--color-accent-hover);
-  border-color: var(--color-accent-hover);
+  --btn-bg: var(--accent);
+  --btn-fg: var(--accent-contrast);
+  --btn-border: var(--accent);
+  --btn-hover-bg: var(--accent-hover);
+  --btn-hover-border: var(--accent-hover);
+  --btn-active-bg: var(--accent-active);
+  --btn-active-border: var(--accent-active);
 }
 
 .secondary {
-  background: var(--color-panel);
-  color: var(--color-text);
-  border-color: var(--color-border-strong);
-}
-
-.secondary:hover:not(:disabled) {
-  background: var(--color-hover);
+  --btn-bg: var(--surface);
+  --btn-fg: var(--text);
+  --btn-border: var(--border);
+  --btn-hover-bg: var(--surface-hover);
+  --btn-hover-border: var(--border-strong);
+  --btn-active-bg: var(--surface-active);
+  --btn-active-border: var(--border-strong);
 }
 
 .ghost {
+  --btn-bg: transparent;
+  --btn-fg: var(--text-secondary);
+  --btn-border: transparent;
+  --btn-hover-bg: var(--surface-hover);
+  --btn-hover-fg: var(--text);
+  --btn-hover-border: transparent;
+  --btn-active-bg: var(--surface-active);
+  --btn-active-border: transparent;
+}
+
+.ghost:disabled,
+.text:disabled {
   background: transparent;
-  color: var(--color-text-secondary);
   border-color: transparent;
 }
 
-.ghost:hover:not(:disabled) {
-  background: var(--color-hover);
-  color: var(--color-text);
+.text {
+  padding-right: var(--space-2);
+  padding-left: var(--space-2);
+  --btn-bg: transparent;
+  --btn-fg: var(--accent);
+  --btn-border: transparent;
+  --btn-hover-bg: transparent;
+  --btn-hover-fg: var(--accent-hover);
+  --btn-hover-border: transparent;
+  --btn-active-bg: transparent;
+  --btn-active-border: transparent;
+}
+
+.text:hover:not(:disabled) {
+  text-decoration: underline;
 }
 
 .danger {
-  background: var(--color-danger);
-  color: #ffffff;
-  border-color: var(--color-danger);
+  --btn-bg: var(--danger);
+  --btn-fg: var(--bg);
+  --btn-border: var(--danger);
+  --btn-hover-bg: color-mix(in srgb, var(--danger) 88%, var(--bg));
+  --btn-hover-border: color-mix(in srgb, var(--danger) 88%, var(--bg));
+  --btn-active-bg: color-mix(in srgb, var(--danger) 78%, var(--bg));
+  --btn-active-border: color-mix(in srgb, var(--danger) 78%, var(--bg));
 }
 
-.danger:hover:not(:disabled) {
-  filter: brightness(1.08);
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }

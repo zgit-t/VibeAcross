@@ -1,7 +1,9 @@
+import { Info, TriangleAlert } from "lucide-react";
+import { useRef } from "react";
 import type { ReactNode } from "react";
 import { t } from "../../i18n/translate";
 import { Button } from "./Button";
-import { Modal } from "./Modal";
+import { Dialog } from "./Dialog";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -18,7 +20,10 @@ interface ConfirmDialogProps {
   children?: ReactNode;
 }
 
-/** 通用确认弹窗，用于删除等需要二次确认的操作。 */
+/**
+ * 通用确认对话框（D1.8 §1.5）：顶部语义图标、正文含对象与后果，
+ * 初始焦点在「取消」，危险操作主按钮为 danger 实心。
+ */
 export function ConfirmDialog({
   open,
   title,
@@ -32,22 +37,40 @@ export function ConfirmDialog({
   onClose,
   children,
 }: ConfirmDialogProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const danger = tone === "danger";
+
   return (
-    <Modal
+    <Dialog
       open={open}
       title={title}
       description={description}
       size="sm"
+      icon={
+        danger ? (
+          <TriangleAlert size={18} aria-hidden="true" />
+        ) : (
+          <Info size={18} aria-hidden="true" />
+        )
+      }
+      iconTone={danger ? "danger" : "info"}
+      initialFocusRef={cancelRef}
       onClose={busy ? () => undefined : onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
+          <Button
+            ref={cancelRef}
+            variant="secondary"
+            onClick={onClose}
+            disabled={busy}
+          >
             {cancelLabel}
           </Button>
           <Button
-            variant={tone === "danger" ? "danger" : "primary"}
+            variant={danger ? "danger" : "primary"}
             onClick={onConfirm}
             disabled={busy || confirmDisabled}
+            loading={busy}
           >
             {busy ? t("common.processing") : confirmLabel}
           </Button>
@@ -55,6 +78,6 @@ export function ConfirmDialog({
       }
     >
       {children}
-    </Modal>
+    </Dialog>
   );
 }

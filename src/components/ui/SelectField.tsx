@@ -1,11 +1,10 @@
 import { useId } from "react";
 import type { SelectHTMLAttributes } from "react";
+import { Select } from "./Select";
+import type { SelectOption } from "./Select";
 import styles from "./Field.module.css";
 
-export interface SelectOption {
-  value: string;
-  label: string;
-}
+export type { SelectOption };
 
 interface SelectFieldProps
   extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "id" | "children"> {
@@ -16,7 +15,7 @@ interface SelectFieldProps
   required?: boolean;
 }
 
-/** 带标签、提示与错误信息的原生下拉选择项。 */
+/** 带标签、提示与错误信息的下拉选择项（基于 Select）。 */
 export function SelectField({
   label,
   options,
@@ -36,21 +35,14 @@ export function SelectField({
         {label}
         {required && <span className={styles.required}> *</span>}
       </label>
-      <select
+      <Select
         id={id}
-        className={`${styles.control} ${error ? styles.invalid : ""} ${
-          className ?? ""
-        }`}
-        aria-invalid={error ? true : undefined}
+        options={options}
+        invalid={Boolean(error)}
+        className={className}
         aria-describedby={[hintId, errorId].filter(Boolean).join(" ") || undefined}
         {...rest}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+      />
       {hint && !error && (
         <p id={hintId} className={styles.hint}>
           {hint}

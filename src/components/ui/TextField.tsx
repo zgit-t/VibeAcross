@@ -1,8 +1,10 @@
 import { useId } from "react";
 import type { InputHTMLAttributes, ReactNode } from "react";
+import { Input } from "./Input";
 import styles from "./Field.module.css";
 
-interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
+interface TextFieldProps
+  extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
   label: string;
   error?: string;
   hint?: string;
@@ -14,7 +16,7 @@ interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id
   trailing?: ReactNode;
 }
 
-/** 带标签、提示与错误信息的文本输入项。 */
+/** 带标签、提示与错误信息的文本输入项（基于 Input）。 */
 export function TextField({
   label,
   error,
@@ -35,12 +37,10 @@ export function TextField({
         {required && <span className={styles.required}> *</span>}
       </label>
       <div className={styles.controlRow}>
-        <input
+        <Input
           id={id}
-          className={`${styles.control} ${error ? styles.invalid : ""} ${
-            className ?? ""
-          }`}
-          aria-invalid={error ? true : undefined}
+          invalid={Boolean(error)}
+          className={className}
           aria-describedby={
             [hintId, errorId].filter(Boolean).join(" ") || undefined
           }

@@ -5,8 +5,7 @@
 /*
  * 浮层通过 Portal 挂载到 body，并使用 fixed 定位，脱离列表卡片的
  * `overflow: hidden` 与内容区滚动容器，因此不会被裁剪。
- * 层叠顺序见 tokens.css：菜单(1200) > 模态(1100) > 抽屉(1000)，
- * 确保菜单在模态与抽屉内展开时都位于最上层。
+ * 层叠顺序见 tokens.css：菜单(1200) > 模态(1100) > 抽屉(1000)。
  */
 .menu {
   position: fixed;
@@ -15,10 +14,10 @@
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   padding: var(--space-1);
-  background: var(--color-panel);
-  border: 1px solid var(--color-border);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-1);
 }
 
 /* 定位计算完成前先隐藏，避免出现闪烁或错位。 */
@@ -31,31 +30,39 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  height: 32px;
+  padding: 0 var(--space-3);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text);
+  color: var(--text);
+  font-family: inherit;
   font-size: var(--font-size-sm);
   text-align: left;
   cursor: pointer;
 }
 
-.item:hover:not(:disabled) {
-  background: var(--color-hover);
+.item:hover:not(:disabled),
+.item:focus-visible {
+  background: var(--surface-hover);
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
 }
 
 .item:disabled {
-  color: var(--color-text-muted);
+  color: var(--text-disabled);
   cursor: not-allowed;
 }
 
 .danger {
-  color: var(--color-danger);
+  color: var(--danger);
 }
 
 .icon {
   display: inline-flex;
   align-items: center;
-  color: var(--color-text-muted);
+  color: var(--text-secondary);
 }

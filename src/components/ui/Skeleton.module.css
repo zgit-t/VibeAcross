@@ -1,0 +1,35 @@
+.skeleton {
+  display: inline-block;
+  background: var(--surface-active);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.xs {
+  border-radius: var(--radius-xs);
+}
+
+.sm {
+  border-radius: var(--radius-sm);
+}
+
+.md {
+  border-radius: var(--radius-md);
+}
+
+.pill {
+  border-radius: var(--radius-pill);
+}
+
+.circle {
+  border-radius: 50%;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}

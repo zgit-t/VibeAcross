@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import styles from "./Badge.module.css";
 
-type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger";
+export type BadgeTone =
+  | "neutral"
+  | "accent"
+  | "success"
+  | "warning"
+  | "danger"
+  | "info";
 
 interface BadgeProps {
   tone?: BadgeTone;
@@ -9,7 +15,7 @@ interface BadgeProps {
   children: ReactNode;
 }
 
-/** 状态标签。颜色之外同时提供图标/文字，避免仅凭颜色传达状态。 */
+/** 状态标签（高 20、pill）：颜色之外同时提供图标/文字，避免仅凭颜色传达状态。 */
 export function Badge({ tone = "neutral", icon, children }: BadgeProps) {
   return (
     <span className={`${styles.badge} ${styles[tone]}`}>

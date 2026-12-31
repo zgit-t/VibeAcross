@@ -9,7 +9,10 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children: ReactNode;
 }
 
-/** 纯图标按钮，必须提供 label 以保证可访问性。 */
+/**
+ * 纯图标按钮（D1.8 §1.5）：32×32（热区 40）、圆角 6、hover surface-hover；
+ * 必须提供 label 保证可访问性。
+ */
 export function IconButton({
   label,
   size = "md",
