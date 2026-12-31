@@ -54,6 +54,11 @@ jobs:
 
       - name: Cargo test
         id: cargo_test
+        env:
+          # GitHub 托管 runner 的默认 TEMP 是 C:\Users\runneradmin\...（8.3 短名为 RUNNER~1），
+          # 会让路径断言在短名/长名之间不一致；改用 runner.temp（如 D:\a\_temp）规避。
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: |
           set -o pipefail
           cargo test --locked --no-fail-fast --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo-test.log
