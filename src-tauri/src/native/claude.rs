@@ -23,7 +23,7 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use super::history::HistoryListing;
-use super::{NativeSessionInfo, ToolContext};
+use super::{diagnostics, NativeSessionInfo, ToolContext};
 
 /// 扫描单个会话文件时最多读取的行数，避免在超长转录上做无谓的全量读取。
 /// 会话标识、工作目录、标题与起始时间都出现在文件开头的元数据记录中。
@@ -61,11 +61,23 @@ pub fn restore_launch_args(native_id: &str) -> Vec<String> {
 pub fn list(ctx: &ToolContext) -> Result<Vec<NativeSessionInfo>, AppError> {
     let mut items = Vec::new();
     let mut existing_root = false;
+    let encoded = encode_dir_name(&ctx.working_dir.to_string_lossy());
     for projects_dir in config_roots()? {
         if !projects_dir.is_dir() {
             continue;
         }
         existing_root = true;
+        // 预筛：按目录编码直接命中当前项目的转录目录，只读取该目录。
+        let candidate = projects_dir.join(&encoded);
+        if candidate.is_dir() {
+            items.append(&mut read_project_dir(&candidate, &ctx.working_dir)?);
+            continue;
+        }
+        // 编码目录未命中：编码有损 / 目录命名可能不一致，回退全目录扫描并记日志。
+        diagnostics::log(&format!(
+            "Claude 历史枚举：编码目录未命中（encoding={encoded}），回退全目录扫描：{}",
+            projects_dir.display()
+        ));
         items.append(&mut list_projects_dir(&projects_dir, &ctx.working_dir)?);
     }
     if !existing_root {

@@ -108,6 +108,17 @@ pub fn project_health(
         }
     }
 
+    health_from_snapshot(conn, &project, path_status)
+}
+
+/// 健康检查的计算阶段（锁内，纯数据库读）：按已准备的路径健康与项目快照判定默认工具状态。
+///
+/// 供锁外执行路径检查 / 工具重校验的命令层分阶段调用；不访问文件系统或外部进程。
+pub fn health_from_snapshot(
+    conn: &Connection,
+    project: &Project,
+    path_status: PathStatus,
+) -> Result<ProjectHealth, AppError> {
     let state = tools::tool_state(conn)?;
     let tool_status = match project.default_tool_id.as_deref() {
         None => ToolHealthStatus::NotConfigured,
@@ -124,10 +135,10 @@ pub fn project_health(
     };
 
     Ok(ProjectHealth {
-        project_id: project.id,
+        project_id: project.id.clone(),
         path_status,
         tool_status,
-        tool_id: project.default_tool_id,
+        tool_id: project.default_tool_id.clone(),
     })
 }
 

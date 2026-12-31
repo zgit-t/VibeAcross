@@ -12,11 +12,13 @@
 //!
 //! 本模块通过 [`NativeBackend`] 抽象外部交互，测试可注入记录型实现而不真正调用工具。
 
+pub mod capability;
 pub mod claude;
 pub mod common;
 pub mod cursor;
 pub mod diagnostics;
 pub mod history;
+pub(crate) mod history_cache;
 pub mod http;
 pub mod opencode;
 pub mod opencode_desktop;
@@ -95,96 +97,9 @@ pub struct ToolContext {
     pub working_dir: PathBuf,
 }
 
-/// 返回某款内置工具的原生会话能力矩阵。
-///
-/// 依据：OpenCode 1.19.0 与 Claude Code 2.1.301 均在本机核实过公开接口；
-/// 桌面类工具未提供会话接口；未安装 / 未核实的工具一律标记为「尚未核实」。
+/// 返回某款内置工具的原生会话能力矩阵（唯一数据源：`capability::TABLE`）。
 pub fn capabilities_for(tool_id: &str) -> SessionCapabilities {
-    let (create, list, restore, native_id, rename_title, delete, notes) = match tool_id {
-        "opencode" => (
-            Support::Supported,
-            Support::Supported,
-            Support::Supported,
-            Support::Supported,
-            Support::Supported,
-            Support::Supported,
-            "已在 OpenCode 1.19.0 本机核实：经官方 HTTP 服务（opencode serve）创建 / 查询 / 删除会话与修改标题，经 `session list --format json` 枚举历史，经 `--session <id>` 恢复。会话接口依据服务自带的 OpenAPI 文档（`/doc`）在经典接口（`/session`）与 v2 接口（`/api/session`）之间据实选择，以兼容不同版本 / 连接模式；删除会话仅删除指定会话，不触碰其它会话。",
-        ),
-        "claude-code" => (
-            Support::Supported,
-            Support::Supported,
-            Support::Supported,
-            Support::Supported,
-            Support::Unsupported,
-            Support::Unsupported,
-            "已在 Claude Code 2.1.301 本机端到端核实：以 `claude --session-id <uuid>` 绑定调用方生成的原生标识开新会话，以 `claude --resume <id>` 恢复既有会话（经 `-p --output-format json` 确认 session_id 一致）。历史会话枚举基于官方公开的本地转录目录（`~/.claude/projects/`，可由 `CLAUDE_CONFIG_DIR` 覆盖），每个会话一个 JSONL 文件；仅读取其元数据（sessionId / cwd / summary / timestamp），据权威的 `cwd` 字段归属项目，不解析任何消息内容。官方仍未提供对既有会话的命令行改名（`-n` 仅创建时可用）与删除接口，因此不启用标题同步与原生删除。",
-        ),
-        "cursor" => (
-            Support::Unsupported,
-            Support::Supported,
-            Support::Unsupported,
-            Support::Supported,
-            Support::Unsupported,
-            Support::Unsupported,
-            "Cursor 为桌面编辑器，未提供创建 / 恢复 / 改名 / 删除 AI 会话的命令行接口；仅支持以项目目录打开。历史会话以只读方式来自 Cursor 本地落盘的转录目录（`~/.cursor/projects/<工作区编码>/agent-transcripts/<会话id>/<会话id>.jsonl`），据目录编码正向归属当前项目，标题优先取转录中首条有效用户消息（清理截断），否则回退「会话 <短ID>」。不读写完整对话正文，也不写入任何记录。",
-        ),
-        "trae" => (
-            Support::Unsupported,
-            Support::Supported,
-            Support::Unsupported,
-            Support::Supported,
-            Support::Unsupported,
-            Support::Unsupported,
-            "Trae 为桌面 IDE，未提供创建 / 恢复 / 改名 / 删除 AI 会话的命令行接口；仅支持以项目目录打开。历史会话以只读方式来自 Trae CN 的本地会话记忆（`~/.trae-cn/memory/projects/<项目编码>/<日期>/session_memory_<会话id>.jsonl`，同一会话的多个日期快照会去重取最新），标题取记忆中的 `intent`。注意：该来源为会话记忆摘要而非完整转录，据此无法恢复会话。",
-        ),
-        "trae-solo" => (
-            Support::Unsupported,
-            Support::Unsupported,
-            Support::Unsupported,
-            Support::Unsupported,
-            Support::Unsupported,
-            Support::Unsupported,
-            "TRAE SOLO 为独立于 Trae IDE 的桌面应用，未提供创建 / 恢复 / 改名 / 删除 AI 会话的命令行接口；仅支持以项目目录打开。其本地会话数据库（`%APPDATA%\\TRAE SOLO CN\\ModularData\\ai-agent\\database.db`）为加密格式，无法以只读方式解析，因此不提供历史会话枚举，也不读取其中任何数据。",
-        ),
-            "workbuddy" => (
-                Support::Unsupported,
-                Support::Supported,
-                Support::Unsupported,
-                Support::Supported,
-                Support::Unsupported,
-                Support::Unsupported,
-                "WorkBuddy 为桌面应用，未提供创建 / 恢复 / 改名 / 删除会话的接口；仅支持以项目目录启动。历史会话以只读方式来自其本地数据库 `~/.workbuddy/workbuddy.db` 的 `sessions` 表，按 `cwd` 字段归属当前项目，标题取 `custom_title` / `title`，时间取 `created_at` / `updated_at`；`~/.workbuddy/sessions/<pid>.json` 仅为运行中的守护进程状态，不作为会话历史。数据库全程只读，不修改 / 迁移 / 删除原始数据。",
-            ),
-            "opencode-desktop" => (
-                Support::Unsupported,
-                Support::Supported,
-                Support::Unsupported,
-                Support::Supported,
-                Support::Unsupported,
-                Support::Unsupported,
-                "OpenCode 桌面应用是图形界面外壳，内部运行与 `opencode` 命令行工具相同的 OpenCode 服务内核，并共用同一份本地会话存储（`%USERPROFILE%\\.local\\share\\opencode\\opencode.db`，SQLite；会话表 `session`）。因此其历史会话与命令行工具同源：以只读方式直接查询该数据库，据 `directory` 字段归属当前项目、排除已归档会话，标题取自 `title`。桌面应用内嵌的本地服务仅监听随机回环端口并使用每次启动随机生成的密码（Basic 认证、来源限于应用自身），外部进程无法连接；其可执行文件为图形程序，不能作为无头服务启动。故不提供创建 / 恢复 / 改名 / 删除能力，也不写入任何数据。",
-            ),
-            _ => (
-            Support::NotVerified,
-            Support::NotVerified,
-            Support::NotVerified,
-            Support::NotVerified,
-            Support::NotVerified,
-            Support::NotVerified,
-            "尚未核实该工具是否提供原生会话接口，暂不启用相关操作。",
-        ),
-    };
-    SessionCapabilities {
-        tool_id: tool_id.to_string(),
-        create,
-        list,
-        restore,
-        native_id,
-        rename_title,
-        delete,
-        history: HistorySource::for_tool(tool_id),
-        notes: notes.to_string(),
-    }
+    capability::capabilities_for(tool_id)
 }
 
 /// 原生会话后端：按工具分发到具体适配器。测试注入假实现。
@@ -246,62 +161,69 @@ impl NativeBackend for SystemNativeBackend {
         ctx: &ToolContext,
         title: Option<&str>,
     ) -> Result<NativeSessionInfo, AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => opencode::create(ctx, title),
-            "claude-code" => claude::create(ctx, title),
+        match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => opencode::create(ctx, title),
+            Some(capability::BackendKind::Claude) => claude::create(ctx, title),
             _ => Err(unsupported_capability("创建")),
         }
     }
 
     fn list(&self, ctx: &ToolContext) -> Result<Vec<NativeSessionInfo>, AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => opencode::list(ctx),
-            "opencode-desktop" => opencode_desktop::list(ctx),
-            "claude-code" => claude::list(ctx),
-            "cursor" => cursor::list(ctx),
-            "trae" => trae::list(ctx),
-            "trae-solo" => trae_solo::list(ctx),
-            "workbuddy" => workbuddy::list(ctx),
-            _ => Err(unsupported_capability("枚举")),
+        match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => opencode::list(ctx),
+            Some(capability::BackendKind::OpenCodeDesktop) => opencode_desktop::list(ctx),
+            Some(capability::BackendKind::Claude) => claude::list(ctx),
+            Some(capability::BackendKind::Cursor) => cursor::list(ctx),
+            Some(capability::BackendKind::Trae) => trae::list(ctx),
+            Some(capability::BackendKind::TraeSolo) => trae_solo::list(ctx),
+            Some(capability::BackendKind::WorkBuddy) => workbuddy::list(ctx),
+            None => Err(unsupported_capability("枚举")),
         }
     }
 
     fn list_with_state(&self, ctx: &ToolContext) -> Result<HistoryListing, AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => opencode::list_with_state(ctx),
-            "opencode-desktop" => opencode_desktop::list_with_state(ctx),
-            "claude-code" => claude::list_with_state(ctx),
-            "cursor" => cursor::list_with_state(ctx),
-            "trae" => trae::list_with_state(ctx),
-            "trae-solo" => trae_solo::list_with_state(ctx),
-            "workbuddy" => workbuddy::list_with_state(ctx),
-            _ => Err(unsupported_capability("枚举")),
+        if let Some(cached) = history_cache::get(&ctx.tool_id, &ctx.working_dir) {
+            return Ok(cached);
         }
+        let listing = match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => opencode::list_with_state(ctx),
+            Some(capability::BackendKind::OpenCodeDesktop) => {
+                opencode_desktop::list_with_state(ctx)
+            }
+            Some(capability::BackendKind::Claude) => claude::list_with_state(ctx),
+            Some(capability::BackendKind::Cursor) => cursor::list_with_state(ctx),
+            Some(capability::BackendKind::Trae) => trae::list_with_state(ctx),
+            Some(capability::BackendKind::TraeSolo) => trae_solo::list_with_state(ctx),
+            Some(capability::BackendKind::WorkBuddy) => workbuddy::list_with_state(ctx),
+            None => Err(unsupported_capability("枚举")),
+        }?;
+        history_cache::put(&ctx.tool_id, &ctx.working_dir, &listing);
+        Ok(listing)
     }
 
     fn get(&self, ctx: &ToolContext, native_id: &str) -> Result<Option<NativeSessionInfo>, AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => opencode::get(ctx, native_id),
+        match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => opencode::get(ctx, native_id),
             _ => Err(unsupported_capability("查询")),
         }
     }
 
     fn rename_title(&self, ctx: &ToolContext, native_id: &str, title: &str) -> Result<(), AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => opencode::rename_title(ctx, native_id, title),
+        match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => opencode::rename_title(ctx, native_id, title),
             _ => Err(unsupported_capability("修改标题")),
         }
     }
 
     fn delete(&self, ctx: &ToolContext, native_id: &str) -> Result<(), AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => opencode::delete(ctx, native_id),
+        match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => opencode::delete(ctx, native_id),
             _ => Err(unsupported_capability("删除")),
         }
     }
 
     fn can_verify_exists(&self, tool_id: &str) -> bool {
-        matches!(tool_id, "opencode")
+        capability::can_verify_exists(tool_id)
     }
 
     fn create_launch_args(
@@ -309,9 +231,9 @@ impl NativeBackend for SystemNativeBackend {
         ctx: &ToolContext,
         native_id: &str,
     ) -> Result<Vec<String>, AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => Ok(opencode::create_launch_args(native_id)),
-            "claude-code" => Ok(claude::create_launch_args(native_id)),
+        match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => Ok(opencode::create_launch_args(native_id)),
+            Some(capability::BackendKind::Claude) => Ok(claude::create_launch_args(native_id)),
             _ => Err(unsupported_capability("创建")),
         }
     }
@@ -321,9 +243,9 @@ impl NativeBackend for SystemNativeBackend {
         ctx: &ToolContext,
         native_id: &str,
     ) -> Result<Vec<String>, AppError> {
-        match ctx.tool_id.as_str() {
-            "opencode" => Ok(opencode::restore_launch_args(native_id)),
-            "claude-code" => Ok(claude::restore_launch_args(native_id)),
+        match capability::backend_kind(&ctx.tool_id) {
+            Some(capability::BackendKind::OpenCode) => Ok(opencode::restore_launch_args(native_id)),
+            Some(capability::BackendKind::Claude) => Ok(claude::restore_launch_args(native_id)),
             _ => Err(unsupported_capability("恢复")),
         }
     }
@@ -669,6 +591,8 @@ pub fn execute_sync(
     plan: &NativeListPlan,
     backend: &dyn NativeBackend,
 ) -> Result<HistoryListing, AppError> {
+    // 同步必须读取最新数据源：清掉对应缓存后再枚举。
+    history_cache::invalidate(&plan.ctx.tool_id, &plan.ctx.working_dir);
     execute_list(plan, backend)
 }
 

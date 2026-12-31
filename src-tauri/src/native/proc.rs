@@ -11,7 +11,8 @@ use crate::launch::{command_script_argv, windows_command_interpreter};
 use crate::tools::model::{command_script_unsafe_char, is_command_script};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -20,6 +21,9 @@ use std::os::windows::process::CommandExt;
 /// 不弹出控制台窗口。
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 等待读取线程送出剩余输出的最长时间（避免子进程树遗留句柄导致无限等待）。
+const READER_GRACE: Duration = Duration::from_millis(1000);
 
 /// 一次性命令的执行结果。
 #[derive(Debug, Clone)]
@@ -64,7 +68,47 @@ pub fn base_command(executable: &Path, args: &[String]) -> Result<Command, AppEr
     }
 }
 
-/// 运行一次性命令并捕获标准输出 / 标准错误；超时会终止进程并返回错误。
+/// 终止进程及其整个子进程树。
+///
+/// Windows 使用 `taskkill /PID <pid> /T /F`（带 `CREATE_NO_WINDOW`，不弹窗口）；
+/// 其它平台由调用方 `Child::kill` 处理（本函数仅作为跨平台占位）。
+pub fn terminate_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut kill = Command::new("taskkill");
+        kill.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        kill.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        kill.creation_flags(CREATE_NO_WINDOW);
+        let _ = kill.status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+    }
+}
+
+/// 超时/取消时统一终止整棵进程树（先树后自身，保证子进程不残留）。
+pub fn kill_process_tree(child: &mut Child) {
+    let pid = child.id();
+    terminate_tree(pid);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn spawn_reader<R: Read + Send + 'static>(mut stream: R) -> mpsc::Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = String::new();
+        let _ = stream.read_to_string(&mut buffer);
+        let _ = sender.send(buffer);
+    });
+    receiver
+}
+
+/// 运行一次性命令并捕获标准输出 / 标准错误；超时会终止进程树并返回错误。
 pub fn run_capture(
     executable: &Path,
     args: &[String],
@@ -84,20 +128,8 @@ pub fn run_capture(
         .spawn()
         .map_err(|error| AppError::new("NATIVE_RUN_FAILED", format!("无法运行工具命令：{error}")))?;
 
-    let stdout = child.stdout.take().map(|mut stream| {
-        std::thread::spawn(move || {
-            let mut buffer = String::new();
-            let _ = stream.read_to_string(&mut buffer);
-            buffer
-        })
-    });
-    let stderr = child.stderr.take().map(|mut stream| {
-        std::thread::spawn(move || {
-            let mut buffer = String::new();
-            let _ = stream.read_to_string(&mut buffer);
-            buffer
-        })
-    });
+    let stdout = child.stdout.take().map(spawn_reader);
+    let stderr = child.stderr.take().map(spawn_reader);
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -105,8 +137,7 @@ pub fn run_capture(
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_process_tree(&mut child);
                     break None;
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -115,11 +146,13 @@ pub fn run_capture(
         }
     };
 
+    // 使用 recv_timeout 而非 join：若子进程树中仍有进程持有管道写端，读取线程可能
+    // 长时间不退出，这里只等待有限时间后取回已到达的输出（绝不无限阻塞）。
     let stdout = stdout
-        .map(|handle| handle.join().unwrap_or_default())
+        .map(|receiver| receiver.recv_timeout(READER_GRACE).unwrap_or_default())
         .unwrap_or_default();
     let stderr = stderr
-        .map(|handle| handle.join().unwrap_or_default())
+        .map(|receiver| receiver.recv_timeout(READER_GRACE).unwrap_or_default())
         .unwrap_or_default();
 
     match status {

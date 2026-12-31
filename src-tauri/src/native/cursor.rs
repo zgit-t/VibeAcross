@@ -72,47 +72,39 @@ pub(crate) fn list_in(
         return Ok(Vec::new());
     }
     let target = common::encode_dir_name(&working_dir.to_string_lossy());
-    let entries = std::fs::read_dir(projects).map_err(|error| {
+
+    // 预筛：优先直接按编码拼接项目目录，只读取命中的目录（不遍历其它项目目录）。
+    let direct = projects.join(&target);
+    let matched = if direct.is_dir() {
+        Some(direct)
+    } else {
+        // Cursor 的目录编码大小写不稳定：回退到根目录条目一次扫描按小写比对。
+        let entries = std::fs::read_dir(projects).map_err(|error| {
+            AppError::new(
+                "NATIVE_LIST_FAILED",
+                format!("读取 Cursor 会话根目录失败（{}）：{error}", projects.display()),
+            )
+        })?;
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.is_dir()
+                    && path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_ascii_lowercase() == target)
+                        .unwrap_or(false)
+            })
+    };
+    let Some(path) = matched else {
+        return Ok(Vec::new());
+    };
+    let mut items = read_agent_transcripts(&path).map_err(|error| {
         AppError::new(
             "NATIVE_LIST_FAILED",
-            format!("读取 Cursor 会话根目录失败（{}）：{error}", projects.display()),
+            format!("读取 Cursor 会话失败：{}", error.message),
         )
     })?;
-
-    let mut items: Vec<NativeSessionInfo> = Vec::new();
-    let mut read_error: Option<String> = None;
-    for entry in entries {
-        let entry = match entry {
-            Ok(value) => value,
-            Err(error) => {
-                read_error.get_or_insert_with(|| error.to_string());
-                continue;
-            }
-        };
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        // Cursor 的目录编码大小写不稳定，因此统一小写后比对。
-        if entry.file_name().to_string_lossy().to_ascii_lowercase() != target {
-            continue;
-        }
-        match read_agent_transcripts(&path) {
-            Ok(mut found) => items.append(&mut found),
-            Err(error) => {
-                read_error.get_or_insert(error.message);
-            }
-        }
-    }
-
-    if items.is_empty() {
-        if let Some(message) = read_error {
-            return Err(AppError::new(
-                "NATIVE_LIST_FAILED",
-                format!("读取 Cursor 会话失败：{message}"),
-            ));
-        }
-    }
     items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(items)
 }

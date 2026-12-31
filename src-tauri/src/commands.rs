@@ -407,13 +407,33 @@ pub async fn check_project_health(
 ) -> Result<ProjectHealth, AppError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<ProjectHealth, AppError> {
         let db = app.state::<Database>();
+        let detector = SystemDetector::new();
+        let (project, revalidate_plan) = {
+            let conn = db.conn()?;
+            let project = projects::get_project(&conn, &project_id)?;
+            let mut plan = None;
+            if revalidate.unwrap_or(false) {
+                if let Some(tool_id) = project.default_tool_id.as_deref() {
+                    match tools::prepare_revalidate(&conn, tool_id) {
+                        Ok(prepared) => plan = Some(prepared),
+                        Err(error)
+                            if error.code == "TOOL_CONFIG_REQUIRED"
+                                || error.code == "TOOL_NOT_FOUND" => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            (project, plan)
+        };
+        // 路径健康检查（文件系统）在锁外执行。
+        let path_status = health::inspect_path(Path::new(&project.path));
+        if let Some(plan) = revalidate_plan {
+            let probe = tools::execute_revalidate(&plan, &detector);
+            let conn = db.conn()?;
+            tools::commit_revalidate(&conn, &plan, probe)?;
+        }
         let conn = db.conn()?;
-        health::project_health(
-            &conn,
-            &project_id,
-            &SystemDetector::new(),
-            revalidate.unwrap_or(false),
-        )
+        health::health_from_snapshot(&conn, &project, path_status)
     })
     .await
     .map_err(join_error)?
@@ -599,8 +619,15 @@ pub async fn detect_tools(
 ) -> Result<ToolState, AppError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
         let db = app.state::<Database>();
+        let detector = SystemDetector::new();
+        let plan = {
+            let conn = db.conn()?;
+            tools::prepare_detect(&conn, tool_id.as_deref())?
+        };
+        // 探测（进程 / 文件系统 / 注册表）在锁外执行。
+        let outcome = tools::execute_detect(&plan, &detector);
         let conn = db.conn()?;
-        tools::detect_tools(&conn, &SystemDetector::new(), tool_id.as_deref())
+        tools::commit_detect(&conn, &plan, &outcome)
     })
     .await
     .map_err(join_error)?
@@ -614,8 +641,14 @@ pub async fn revalidate_tool(
 ) -> Result<ToolState, AppError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
         let db = app.state::<Database>();
+        let detector = SystemDetector::new();
+        let plan = {
+            let conn = db.conn()?;
+            tools::prepare_revalidate(&conn, &id)?
+        };
+        let probe = tools::execute_revalidate(&plan, &detector);
         let conn = db.conn()?;
-        tools::revalidate_tool(&conn, &SystemDetector::new(), &id)
+        tools::commit_revalidate(&conn, &plan, probe)
     })
     .await
     .map_err(join_error)?
@@ -628,9 +661,11 @@ pub async fn add_tool(
 ) -> Result<ToolState, AppError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
         let db = app.state::<Database>();
-        let conn = db.conn()?;
         let detector = SystemDetector::new();
-        tools::add_tool(&conn, &detector, input)?;
+        // 配置探测（文件 / 版本查询）在锁外执行。
+        let prepared = tools::prepare_new_tool(&detector, &input)?;
+        let conn = db.conn()?;
+        tools::commit_new_tool(&conn, &prepared)?;
         tools::tool_state(&conn)
     })
     .await
@@ -645,9 +680,14 @@ pub async fn update_tool(
 ) -> Result<ToolState, AppError> {
     tauri::async_runtime::spawn_blocking(move || -> Result<ToolState, AppError> {
         let db = app.state::<Database>();
-        let conn = db.conn()?;
         let detector = SystemDetector::new();
-        tools::update_tool(&conn, &detector, &id, input)?;
+        let base = {
+            let conn = db.conn()?;
+            tools::load_update_base(&conn, &id)?
+        };
+        let prepared = tools::prepare_update_tool(&detector, &base, &input)?;
+        let conn = db.conn()?;
+        tools::commit_update_tool(&conn, &base, &prepared)?;
         tools::tool_state(&conn)
     })
     .await

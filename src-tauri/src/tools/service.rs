@@ -1,7 +1,7 @@
 use crate::error::AppError;
 use crate::settings::{read_setting, write_setting, KEY_TOOLS_LAST_DETECTION};
 use crate::tools::catalog::{self, LaunchPlan, RestorePlan, SessionResumePlan, ToolDefinition};
-use crate::tools::detect::{detect_definition, Detector, VersionOutcome};
+use crate::tools::detect::{detect_definition, DetectError, Detector, Found, VersionOutcome};
 use crate::tools::model::{
     command_script_unsafe_char, is_command_script, LaunchMethod, LaunchSupport, RestoreLevel,
     SessionResumeSupport, ToolConfigInput, ToolEntry, ToolLaunchInfo, ToolRestoreInfo, ToolState,
@@ -629,13 +629,23 @@ fn ensure_unique(
     Ok(())
 }
 
-/// 新增一条工具配置（内置工具或自定义工具）。
-pub fn add_tool(
-    conn: &Connection,
+/// 锁外预备的新增工具配置（已完成对可执行文件 / 命令的探测，尚未写库）。
+pub struct PreparedNewTool {
+    config: ResolvedConfig,
+}
+
+/// 新增工具的准备（无锁）：解析配置并探测可执行文件 / 版本，不访问数据库。
+pub fn prepare_new_tool(
     detector: &dyn Detector,
-    input: ToolConfigInput,
-) -> Result<(), AppError> {
-    let config = resolve_config(detector, &input, None, false)?;
+    input: &ToolConfigInput,
+) -> Result<PreparedNewTool, AppError> {
+    let config = resolve_config(detector, input, None, false)?;
+    Ok(PreparedNewTool { config })
+}
+
+/// 新增工具的写回（锁内）：唯一性校验 + 插入。
+pub fn commit_new_tool(conn: &Connection, prepared: &PreparedNewTool) -> Result<(), AppError> {
+    let config = &prepared.config;
     ensure_unique(
         conn,
         &config.tool_id,
@@ -682,28 +692,63 @@ pub fn add_tool(
         other => other.into(),
     })?;
 
+    crate::native::history_cache::clear_all();
     Ok(())
 }
 
-/// 更新一条已有的工具配置。
-pub fn update_tool(
+/// 新增一条工具配置（内置工具或自定义工具）。同连接三段式包装。
+pub fn add_tool(
     conn: &Connection,
     detector: &dyn Detector,
-    id: &str,
     input: ToolConfigInput,
 ) -> Result<(), AppError> {
+    let prepared = prepare_new_tool(detector, &input)?;
+    commit_new_tool(conn, &prepared)
+}
+
+/// 更新工具配置的锁内基线（现有安装记录快照）。
+pub struct UpdateToolBase {
+    existing: InstallRow,
+}
+
+/// 更新前读取现有记录（锁内）；不存在时报 TOOL_NOT_FOUND。
+pub fn load_update_base(conn: &Connection, id: &str) -> Result<UpdateToolBase, AppError> {
     let existing = load_installs(conn)?
         .into_iter()
         .find(|row| row.id == id)
         .ok_or_else(|| AppError::new("TOOL_NOT_FOUND", "未找到该工具配置。"))?;
+    Ok(UpdateToolBase { existing })
+}
 
-    let config = resolve_config(detector, &input, Some(&existing), true)?;
+/// 锁外预备的更新配置（已完成探测，尚未写库）。
+pub struct PreparedToolUpdate {
+    config: ResolvedConfig,
+}
+
+/// 更新工具的准备（无锁）：依据基线与输入解析并探测新配置。
+pub fn prepare_update_tool(
+    detector: &dyn Detector,
+    base: &UpdateToolBase,
+    input: &ToolConfigInput,
+) -> Result<PreparedToolUpdate, AppError> {
+    let config = resolve_config(detector, input, Some(&base.existing), true)?;
+    Ok(PreparedToolUpdate { config })
+}
+
+/// 更新的写回（锁内）：唯一性校验 + 更新 + 清理默认标记。
+pub fn commit_update_tool(
+    conn: &Connection,
+    base: &UpdateToolBase,
+    prepared: &PreparedToolUpdate,
+) -> Result<(), AppError> {
+    let existing = &base.existing;
+    let config = &prepared.config;
     ensure_unique(
         conn,
         &config.tool_id,
         config.executable_path.as_deref(),
         config.command_name.as_deref(),
-        Some(id),
+        Some(&existing.id),
     )?;
 
     let now = crate::now_iso();
@@ -739,7 +784,7 @@ pub fn update_tool(
             detected_at,
             config.last_error,
             now,
-            id,
+            existing.id,
         ],
     )
     .map_err(|error| match error {
@@ -752,7 +797,20 @@ pub fn update_tool(
     })?;
 
     sanitize_default(conn)?;
+    crate::native::history_cache::clear_all();
     Ok(())
+}
+
+/// 更新一条已有的工具配置。同连接三段式包装。
+pub fn update_tool(
+    conn: &Connection,
+    detector: &dyn Detector,
+    id: &str,
+    input: ToolConfigInput,
+) -> Result<(), AppError> {
+    let base = load_update_base(conn, id)?;
+    let prepared = prepare_update_tool(detector, &base, &input)?;
+    commit_update_tool(conn, &base, &prepared)
 }
 
 pub fn remove_tool(conn: &Connection, id: &str) -> Result<(), AppError> {
@@ -761,6 +819,7 @@ pub fn remove_tool(conn: &Connection, id: &str) -> Result<(), AppError> {
         return Err(AppError::new("TOOL_NOT_FOUND", "未找到该工具配置。"));
     }
     sanitize_default(conn)?;
+    crate::native::history_cache::clear_all();
     Ok(())
 }
 
@@ -831,102 +890,181 @@ fn set_row_status(
     Ok(())
 }
 
-fn revalidate_row(
-    conn: &Connection,
+/// 单条安装记录的无锁探测结果（待锁内写回的状态字段）。
+pub struct RowProbe {
+    row_id: String,
+    status: ToolStatus,
+    version: Option<String>,
+    method: Option<String>,
+    error: Option<String>,
+}
+
+/// 在无锁阶段探测一条安装记录（可执行文件存在性 / PATH 命令解析 / 版本查询）。
+///
+/// 返回 `None` 表示该行没有可探测的配置（占位记录），保持不变。
+fn probe_row(
     detector: &dyn Detector,
     row: &InstallRow,
     definition: Option<&ToolDefinition>,
-) -> Result<(), AppError> {
+) -> Option<RowProbe> {
     if let Some(path) = row.executable_path.as_deref() {
-        match detector.file_exists(Path::new(path)) {
+        let (status, version, method, error) = match detector.file_exists(Path::new(path)) {
             Ok(true) => {
                 let version = definition
                     .and_then(|found| query_definition_version(detector, found, path));
-                set_row_status(
-                    conn,
-                    &row.id,
+                (
                     ToolStatus::Detected,
                     version,
                     Some("路径复核".to_string()),
                     None,
-                )?;
+                )
             }
-            Ok(false) => {
-                set_row_status(
-                    conn,
-                    &row.id,
-                    ToolStatus::PathMissing,
-                    None,
-                    None,
-                    Some("配置的可执行文件不存在。".to_string()),
-                )?;
-            }
-            Err(error) => {
-                set_row_status(
-                    conn,
-                    &row.id,
-                    ToolStatus::DetectionFailed,
-                    None,
-                    None,
-                    Some(error.message),
-                )?;
-            }
-        }
+            Ok(false) => (
+                ToolStatus::PathMissing,
+                None,
+                None,
+                Some("配置的可执行文件不存在。".to_string()),
+            ),
+            Err(error) => (
+                ToolStatus::DetectionFailed,
+                None,
+                None,
+                Some(error.message),
+            ),
+        };
+        Some(RowProbe {
+            row_id: row.id.clone(),
+            status,
+            version,
+            method,
+            error,
+        })
     } else if let Some(command) = row.command_name.as_deref() {
         match detector.resolve_command(command) {
-            Some(_) => {
-                set_row_status(
-                    conn,
-                    &row.id,
-                    ToolStatus::Detected,
-                    None,
-                    Some(format!("PATH 命令 `{command}`")),
-                    None,
-                )?;
-            }
-            None => {
-                set_row_status(
-                    conn,
-                    &row.id,
-                    ToolStatus::Unverified,
-                    None,
-                    None,
-                    Some(format!("未能在 PATH 中解析命令 `{command}`。")),
-                )?;
-            }
+            Some(_) => Some(RowProbe {
+                row_id: row.id.clone(),
+                status: ToolStatus::Detected,
+                version: None,
+                method: Some(format!("PATH 命令 `{command}`")),
+                error: None,
+            }),
+            None => Some(RowProbe {
+                row_id: row.id.clone(),
+                status: ToolStatus::Unverified,
+                version: None,
+                method: None,
+                error: Some(format!("未能在 PATH 中解析命令 `{command}`。")),
+            }),
         }
+    } else {
+        None
     }
-    Ok(())
 }
 
-fn detect_one(
-    conn: &Connection,
-    detector: &dyn Detector,
-    definition: &ToolDefinition,
-) -> Result<(), AppError> {
-    let existing = load_installs_for_tool(conn, definition.id)?;
+fn apply_row_probe(conn: &Connection, probe: &RowProbe) -> Result<(), AppError> {
+    set_row_status(
+        conn,
+        &probe.row_id,
+        probe.status,
+        probe.version.clone(),
+        probe.method.clone(),
+        probe.error.clone(),
+    )
+}
 
-    for row in &existing {
-        if row.executable_path.is_none() && row.command_name.is_none() {
-            // 之前的「检测失败」占位记录，待本轮检测结果决定去留。
-            continue;
+/// 单个工具的检测计划（锁内读取的定义与安装记录快照）。
+struct DetectTarget {
+    definition: &'static ToolDefinition,
+    existing: Vec<InstallRow>,
+}
+
+/// 工具检测计划：`is_full` 为 true 表示全量检测（未指定 tool_id）。
+pub struct DetectPlan {
+    targets: Vec<DetectTarget>,
+    is_full: bool,
+}
+
+/// 单个工具的检测执行结果（无锁阶段产出）。
+struct DetectTargetOutcome {
+    row_probes: Vec<RowProbe>,
+    found: Result<Option<Found>, DetectError>,
+}
+
+/// 检测执行结果（无锁阶段产出，尚未写库）。
+pub struct DetectOutcome {
+    targets: Vec<DetectTargetOutcome>,
+}
+
+/// 检测准备（锁内）：读取目标定义与当前安装记录快照；不访问外部检测器。
+pub fn prepare_detect(conn: &Connection, tool_id: Option<&str>) -> Result<DetectPlan, AppError> {
+    match tool_id {
+        Some(id) => {
+            let definition = catalog::find(id)
+                .ok_or_else(|| AppError::new("TOOL_UNKNOWN", "未知的工具标识。"))?;
+            let existing = load_installs_for_tool(conn, definition.id)?;
+            Ok(DetectPlan {
+                targets: vec![DetectTarget {
+                    definition,
+                    existing,
+                }],
+                is_full: false,
+            })
         }
-        revalidate_row(conn, detector, row, Some(definition))?;
+        None => {
+            let mut targets = Vec::new();
+            for definition in catalog::all() {
+                let existing = load_installs_for_tool(conn, definition.id)?;
+                targets.push(DetectTarget {
+                    definition,
+                    existing,
+                });
+            }
+            Ok(DetectPlan {
+                targets,
+                is_full: true,
+            })
+        }
     }
+}
 
-    let found = detect_definition(definition, detector);
-
-    // 清理已不再需要的占位失败记录（本轮检测成功执行）。
-    if found.is_ok() {
-        for row in &existing {
+/// 检测执行（无锁）：逐工具探测既有记录并执行定义检测，不访问数据库。
+pub fn execute_detect(plan: &DetectPlan, detector: &dyn Detector) -> DetectOutcome {
+    let mut targets = Vec::with_capacity(plan.targets.len());
+    for target in &plan.targets {
+        let mut row_probes = Vec::new();
+        for row in &target.existing {
             if row.executable_path.is_none() && row.command_name.is_none() {
-                conn.execute("DELETE FROM tool_installations WHERE id = ?1", [&row.id])?;
+                // 之前的「检测失败」占位记录，待本轮检测结果决定去留。
+                continue;
+            }
+            if let Some(probe) = probe_row(detector, row, Some(target.definition)) {
+                row_probes.push(probe);
             }
         }
+        let found = detect_definition(target.definition, detector);
+        targets.push(DetectTargetOutcome { row_probes, found });
+    }
+    DetectOutcome { targets }
+}
+
+fn apply_detection(
+    conn: &Connection,
+    definition: &ToolDefinition,
+    existing: &[InstallRow],
+    outcome: &DetectTargetOutcome,
+) -> Result<(), AppError> {
+    for probe in &outcome.row_probes {
+        apply_row_probe(conn, probe)?;
     }
 
-    match found {
+    match &outcome.found {
         Ok(Some(found_tool)) => {
+            // 清理已不再需要的占位失败记录（本轮检测成功执行）。
+            for row in existing {
+                if row.executable_path.is_none() && row.command_name.is_none() {
+                    conn.execute("DELETE FROM tool_installations WHERE id = ?1", [&row.id])?;
+                }
+            }
             let already = existing
                 .iter()
                 .any(|row| path_exists(row.executable_path.as_deref(), &found_tool.path));
@@ -1025,57 +1163,91 @@ fn detect_one(
     Ok(())
 }
 
+/// 检测写回（锁内）：应用探测结果与检测结论，全量检测时更新最近检测时间。
+pub fn commit_detect(
+    conn: &Connection,
+    plan: &DetectPlan,
+    outcome: &DetectOutcome,
+) -> Result<ToolState, AppError> {
+    for (target, target_outcome) in plan.targets.iter().zip(outcome.targets.iter()) {
+        apply_detection(conn, target.definition, &target.existing, target_outcome)?;
+    }
+    if plan.is_full {
+        let now = crate::now_iso();
+        write_setting(conn, KEY_TOOLS_LAST_DETECTION, Some(&now))?;
+    }
+    sanitize_default(conn)?;
+    crate::native::history_cache::clear_all();
+    tool_state(conn)
+}
+
 /// 执行检测。`tool_id` 为 None 时进行全量检测并更新「最近检测时间」；
 /// 指定单个工具时不改变全量检测标记。
+///
+/// 同连接三段式包装；需要锁外运行探测器时由命令层分阶段调用。
 pub fn detect_tools(
     conn: &Connection,
     detector: &dyn Detector,
     tool_id: Option<&str>,
 ) -> Result<ToolState, AppError> {
-    match tool_id {
-        Some(id) => {
-            let definition = catalog::find(id)
-                .ok_or_else(|| AppError::new("TOOL_UNKNOWN", "未知的工具标识。"))?;
-            detect_one(conn, detector, definition)?;
-        }
-        None => {
-            for definition in catalog::all() {
-                detect_one(conn, detector, definition)?;
-            }
-            let now = crate::now_iso();
-            write_setting(conn, KEY_TOOLS_LAST_DETECTION, Some(&now))?;
-        }
-    }
-
-    sanitize_default(conn)?;
-    tool_state(conn)
+    let plan = prepare_detect(conn, tool_id)?;
+    let outcome = execute_detect(&plan, detector);
+    commit_detect(conn, &plan, &outcome)
 }
 
-/// 仅对一条已保存的配置重新校验其可执行文件 / 命令，不触发全量自动检测。
-///
-/// 因此不会因为路径来源变化而产生重复条目，用于「手动添加但路径失效」的
-/// 重新验证操作。
-pub fn revalidate_tool(
-    conn: &Connection,
-    detector: &dyn Detector,
-    id: &str,
-) -> Result<ToolState, AppError> {
+/// 单条配置重新校验计划（锁内读取的记录快照）。
+pub struct RevalidatePlan {
+    row: InstallRow,
+    definition: Option<&'static ToolDefinition>,
+}
+
+/// 重新校验准备（锁内）：读取指定记录并校验其可配置性。
+pub fn prepare_revalidate(conn: &Connection, id: &str) -> Result<RevalidatePlan, AppError> {
     let row = load_installs(conn)?
         .into_iter()
         .find(|row| row.id == id)
         .ok_or_else(|| AppError::new("TOOL_NOT_FOUND", "未找到该工具配置。"))?;
-
     if row.executable_path.is_none() && row.command_name.is_none() {
         return Err(AppError::new(
             "TOOL_CONFIG_REQUIRED",
             "该工具尚未配置可执行文件路径或命令名称。",
         ));
     }
-
     let definition = catalog::find(&row.tool_id);
-    revalidate_row(conn, detector, &row, definition)?;
+    Ok(RevalidatePlan { row, definition })
+}
+
+/// 重新校验执行（无锁）：只探测这一条配置。
+pub fn execute_revalidate(plan: &RevalidatePlan, detector: &dyn Detector) -> Option<RowProbe> {
+    probe_row(detector, &plan.row, plan.definition)
+}
+
+/// 重新校验写回（锁内）：应用探测结果、清理默认标记并返回最新工具状态。
+pub fn commit_revalidate(
+    conn: &Connection,
+    _plan: &RevalidatePlan,
+    probe: Option<RowProbe>,
+) -> Result<ToolState, AppError> {
+    if let Some(probe) = probe {
+        apply_row_probe(conn, &probe)?;
+    }
     sanitize_default(conn)?;
+    crate::native::history_cache::clear_all();
     tool_state(conn)
+}
+
+/// 仅对一条已保存的配置重新校验其可执行文件 / 命令，不触发全量自动检测。
+///
+/// 因此不会因为路径来源变化而产生重复条目，用于「手动添加但路径失效」的
+/// 重新验证操作。同连接三段式包装。
+pub fn revalidate_tool(
+    conn: &Connection,
+    detector: &dyn Detector,
+    id: &str,
+) -> Result<ToolState, AppError> {
+    let plan = prepare_revalidate(conn, id)?;
+    let probe = execute_revalidate(&plan, detector);
+    commit_revalidate(conn, &plan, probe)
 }
 
 /// 解析命令名（用于前端预览）到实际可执行文件路径。

@@ -396,6 +396,8 @@ pub fn remove_project(conn: &Connection, id: &str) -> Result<(), AppError> {
         return Err(AppError::new("PROJECT_NOT_FOUND", "未找到该项目记录。"));
     }
     tx.commit()?;
+    // 项目被移除后清空历史枚举缓存，避免短 TTL 内返回旧结果。
+    crate::native::history_cache::clear_all();
     Ok(())
 }
 

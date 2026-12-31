@@ -12,6 +12,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
+/// 默认读写超时（未显式指定时使用；覆盖健康检查 / 文档读取等通用请求）。
+pub const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// 一次 HTTP 响应。
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
@@ -78,6 +81,27 @@ pub fn request(
     body: Option<&str>,
     authorization: Option<&str>,
 ) -> Result<HttpResponse, AppError> {
+    request_with_timeout(
+        host,
+        port,
+        method,
+        path,
+        body,
+        authorization,
+        DEFAULT_HTTP_TIMEOUT,
+    )
+}
+
+/// 同 [`request`]，但使用指定的读写超时（用于按操作分级的超时控制）。
+pub fn request_with_timeout(
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    authorization: Option<&str>,
+    timeout: Duration,
+) -> Result<HttpResponse, AppError> {
     if host != "127.0.0.1" && host != "localhost" {
         return Err(AppError::new(
             "NATIVE_HTTP_HOST",
@@ -92,10 +116,10 @@ pub fn request(
         )
     })?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
+        .set_read_timeout(Some(timeout))
         .map_err(|error| AppError::new("NATIVE_HTTP_TIMEOUT", error.to_string()))?;
     stream
-        .set_write_timeout(Some(Duration::from_secs(30)))
+        .set_write_timeout(Some(timeout))
         .map_err(|error| AppError::new("NATIVE_HTTP_TIMEOUT", error.to_string()))?;
 
     let mut payload = String::new();

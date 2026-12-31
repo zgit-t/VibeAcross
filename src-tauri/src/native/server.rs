@@ -17,16 +17,18 @@ use crate::error::AppError;
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{diagnostics, http, proc};
 
-/// 服务启动的最长等待时间。
-const START_TIMEOUT: Duration = Duration::from_secs(25);
-/// 轮询就绪的间隔。
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// 默认的服务启动最长等待时间（具体操作可按超时分级覆盖）。
+pub const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(25);
+/// 就绪探测初始间隔与退避上限（50 ms 起始，每次 ×1.5，上限 500 ms）。
+const POLL_START: Duration = Duration::from_millis(50);
+const POLL_FACTOR: f64 = 1.5;
+const POLL_MAX: Duration = Duration::from_millis(500);
 /// 就绪后等待服务打印口令的最长时间（口令通常在就绪前已打印，故保持较短）。
 const PASSWORD_GRACE: Duration = Duration::from_millis(400);
 
@@ -44,17 +46,7 @@ impl ServeHandle {
     /// 可靠终止服务及其子进程树。
     pub fn terminate(&mut self) {
         diagnostics::log(&format!("终止服务：pid={}", self.pid));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let mut kill = Command::new("taskkill");
-            kill.args(["/PID", &self.pid.to_string(), "/T", "/F"]);
-            kill.stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            kill.creation_flags(proc::CREATE_NO_WINDOW);
-            let _ = kill.status();
-        }
+        proc::terminate_tree(self.pid);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -72,8 +64,17 @@ fn free_port() -> Result<u16, AppError> {
     Ok(port)
 }
 
-/// 启动本机服务并等待其就绪。
+/// 启动本机服务并等待其就绪（默认启动超时）。
 pub fn start(executable: &Path, working_dir: &Path) -> Result<ServeHandle, AppError> {
+    start_with_timeout(executable, working_dir, DEFAULT_START_TIMEOUT)
+}
+
+/// 启动本机服务并等待其就绪；`start_timeout` 按操作分级指定。
+pub fn start_with_timeout(
+    executable: &Path,
+    working_dir: &Path,
+    start_timeout: Duration,
+) -> Result<ServeHandle, AppError> {
     let port = free_port()?;
     // 主动指定一个随机口令：即便服务自行生成口令并打印，也以此作为兜底。
     let password = uuid::Uuid::new_v4().simple().to_string();
@@ -125,15 +126,27 @@ pub fn start(executable: &Path, working_dir: &Path) -> Result<ServeHandle, AppEr
 
     // 就绪探测携带口令：经典版本会忽略该头，启用认证的版本则需要它。
     let authorization = http::basic_authorization("opencode", &password);
-    let deadline = Instant::now() + START_TIMEOUT;
+    let deadline = Instant::now() + start_timeout;
+    let mut interval = POLL_START;
     loop {
-        if let Ok(response) = http::request(
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            diagnostics::log(&format!("服务启动超时（GET /global/health 未返回 200）；port={port}"));
+            handle.terminate();
+            return Err(AppError::new(
+                "NATIVE_SERVER_TIMEOUT",
+                "本地原生会话服务启动超时。",
+            ));
+        }
+        let probe_timeout = remaining.min(Duration::from_secs(3));
+        if let Ok(response) = http::request_with_timeout(
             "127.0.0.1",
             port,
             "GET",
             "/global/health",
             None,
             Some(&authorization),
+            probe_timeout,
         ) {
             if response.status == 200 {
                 diagnostics::log(&format!("服务就绪：GET /global/health -> HTTP 200；port={port}"));
@@ -148,7 +161,14 @@ pub fn start(executable: &Path, working_dir: &Path) -> Result<ServeHandle, AppEr
                 "本地原生会话服务启动超时。",
             ));
         }
-        std::thread::sleep(POLL_INTERVAL);
+        // 退避：50 ms 起始，每次 ×1.5，上限 500 ms；不睡过截止时间。
+        let sleep = interval.min(deadline.saturating_duration_since(Instant::now()));
+        if !sleep.is_zero() {
+            std::thread::sleep(sleep);
+        }
+        interval = Duration::from_secs_f64(
+            (interval.as_secs_f64() * POLL_FACTOR).min(POLL_MAX.as_secs_f64()),
+        );
     }
 
     // 若服务自行生成口令并打印，则以真实打印值为准（覆盖主动指定的兜底值）。

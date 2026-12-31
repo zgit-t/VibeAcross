@@ -48,19 +48,24 @@ use super::history::HistoryListing;
 use super::server;
 use super::{diagnostics, http, proc, NativeSessionInfo, ToolContext};
 
-/// 枚举历史会话的超时时间。
-const LIST_TIMEOUT: Duration = Duration::from_secs(25);
+/// 超时分级（秒）：list 15 / create 25 / delete 15 / restore 预检 10；其余操作默认 15。
+const LIST_TIMEOUT: Duration = Duration::from_secs(15);
+const CREATE_TIMEOUT: Duration = Duration::from_secs(25);
+const DELETE_TIMEOUT: Duration = Duration::from_secs(15);
+const RESTORE_PRECHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_OP_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// 在临时服务上执行一段操作，结束后可靠终止服务。
+/// 在临时服务上执行一段操作，结束后可靠终止服务；`timeout` 同时约束服务就绪与实际请求。
 fn with_server<T>(
     ctx: &ToolContext,
+    timeout: Duration,
     run: impl FnOnce(u16, Option<&str>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     diagnostics::log(&format!(
         "===== 新会话操作开始（VibeAcross {}）=====",
         env!("CARGO_PKG_VERSION")
     ));
-    let mut serve = server::start(&ctx.executable, &ctx.working_dir)?;
+    let mut serve = server::start_with_timeout(&ctx.executable, &ctx.working_dir, timeout)?;
     // OpenCode v2 的 `/api/*` 需要 HTTP Basic 认证；经典版本忽略该头。
     let authorization = serve
         .password
@@ -146,14 +151,16 @@ impl SessionRoutes {
 fn discover_routes_from_doc(
     port: u16,
     authorization: Option<&str>,
+    timeout: Duration,
 ) -> Result<Option<SessionRoutes>, AppError> {
-    let response = http::request(
+    let response = http::request_with_timeout(
         "127.0.0.1",
         port,
         "GET",
         "/doc",
         None,
         authorization,
+        timeout,
     )?;
     if !(200..300).contains(&response.status) {
         diagnostics::log(&format!(
@@ -237,14 +244,15 @@ enum V2Probe {
 ///
 /// v2 默认开启 HTTP Basic 认证：若返回 401，说明端点存在但凭据未被接受，需据此给出
 /// 明确的认证诊断，而不是误判为经典服务后回退到已移除的 `/session`（那样只会得到 405）。
-fn detect_v2_server(port: u16, authorization: Option<&str>) -> V2Probe {
-    let response = match http::request(
+fn detect_v2_server(port: u16, authorization: Option<&str>, timeout: Duration) -> V2Probe {
+    let response = match http::request_with_timeout(
         "127.0.0.1",
         port,
         "GET",
         "/api/info",
         None,
         authorization,
+        timeout,
     ) {
         Ok(response) => response,
         Err(error) => {
@@ -288,8 +296,12 @@ fn detect_v2_server(port: u16, authorization: Option<&str>) -> V2Probe {
 ///  3. 否则读取服务自带的 OpenAPI 文档（`GET /doc`）据实选择经典 / v2 接口；
 ///  4. 文档明确可用但没有会话创建接口时，如实报错；
 ///  5. 文档不可用（旧版本或文档非 JSON）时保守回退经典接口，保持既有版本行为不变。
-fn resolve_routes(port: u16, authorization: Option<&str>) -> Result<SessionRoutes, AppError> {
-    match detect_v2_server(port, authorization) {
+fn resolve_routes(
+    port: u16,
+    authorization: Option<&str>,
+    timeout: Duration,
+) -> Result<SessionRoutes, AppError> {
+    match detect_v2_server(port, authorization, timeout) {
         V2Probe::Yes => {
             diagnostics::log("接口判定：命中 /api/info，使用 v2 接口（/api/session）");
             return Ok(SessionRoutes::v2());
@@ -305,7 +317,7 @@ fn resolve_routes(port: u16, authorization: Option<&str>) -> Result<SessionRoute
         }
         V2Probe::No => {}
     }
-    match discover_routes_from_doc(port, authorization) {
+    match discover_routes_from_doc(port, authorization, timeout) {
         Ok(Some(routes)) => {
             diagnostics::log(&format!("接口判定：依据 /doc 使用 {}", routes.label()));
             Ok(routes)
@@ -331,18 +343,35 @@ fn resolve_routes(port: u16, authorization: Option<&str>) -> Result<SessionRoute
 
 /// 在项目目录下创建一个原生会话。
 pub fn create(ctx: &ToolContext, title: Option<&str>) -> Result<NativeSessionInfo, AppError> {
-    with_server(ctx, |port, authorization| {
-        create_at(port, authorization, &ctx.working_dir.to_string_lossy(), title)
+    with_server(ctx, CREATE_TIMEOUT, |port, authorization| {
+        create_at_timed(
+            port,
+            authorization,
+            &ctx.working_dir.to_string_lossy(),
+            title,
+            CREATE_TIMEOUT,
+        )
     })
 }
 
+#[cfg(test)]
 fn create_at(
     port: u16,
     authorization: Option<&str>,
     working_dir: &str,
     title: Option<&str>,
 ) -> Result<NativeSessionInfo, AppError> {
-    let routes = resolve_routes(port, authorization)?;
+    create_at_timed(port, authorization, working_dir, title, DEFAULT_OP_TIMEOUT)
+}
+
+fn create_at_timed(
+    port: u16,
+    authorization: Option<&str>,
+    working_dir: &str,
+    title: Option<&str>,
+    timeout: Duration,
+) -> Result<NativeSessionInfo, AppError> {
+    let routes = resolve_routes(port, authorization, timeout)?;
     if !routes.create {
         return Err(AppError::new(
             "NATIVE_API_UNSUPPORTED",
@@ -356,7 +385,15 @@ fn create_at(
         "创建会话：目录={working_dir}；{label}；POST {path}；body={body}",
         label = routes.label()
     ));
-    let response = http::request("127.0.0.1", port, "POST", &path, Some(&body), authorization)?;
+    let response = http::request_with_timeout(
+        "127.0.0.1",
+        port,
+        "POST",
+        &path,
+        Some(&body),
+        authorization,
+        timeout,
+    )?;
     diagnostics::log(&format!(
         "创建会话响应：HTTP {}；body={}",
         response.status,
@@ -471,23 +508,41 @@ pub fn list_with_state(ctx: &ToolContext) -> Result<HistoryListing, AppError> {
 
 /// 查询单个原生会话；不存在或不属于当前项目目录时返回 `None`。
 pub fn get(ctx: &ToolContext, native_id: &str) -> Result<Option<NativeSessionInfo>, AppError> {
-    with_server(ctx, |port, authorization| {
-        get_at(
+    with_server(ctx, RESTORE_PRECHECK_TIMEOUT, |port, authorization| {
+        get_at_timed(
             port,
             authorization,
             &ctx.working_dir.to_string_lossy(),
             native_id,
+            RESTORE_PRECHECK_TIMEOUT,
         )
     })
 }
 
+#[cfg(test)]
 fn get_at(
     port: u16,
     authorization: Option<&str>,
     working_dir: &str,
     native_id: &str,
 ) -> Result<Option<NativeSessionInfo>, AppError> {
-    let routes = resolve_routes(port, authorization)?;
+    get_at_timed(
+        port,
+        authorization,
+        working_dir,
+        native_id,
+        DEFAULT_OP_TIMEOUT,
+    )
+}
+
+fn get_at_timed(
+    port: u16,
+    authorization: Option<&str>,
+    working_dir: &str,
+    native_id: &str,
+    timeout: Duration,
+) -> Result<Option<NativeSessionInfo>, AppError> {
+    let routes = resolve_routes(port, authorization, timeout)?;
     if !routes.get {
         return Err(AppError::new(
             "NATIVE_API_UNSUPPORTED",
@@ -495,7 +550,15 @@ fn get_at(
         ));
     }
     let path = routes.session_path(native_id);
-    let response = http::request("127.0.0.1", port, "GET", &path, None, authorization)?;
+    let response = http::request_with_timeout(
+        "127.0.0.1",
+        port,
+        "GET",
+        &path,
+        None,
+        authorization,
+        timeout,
+    )?;
     if response.status == 404 {
         return Ok(None);
     }
@@ -518,18 +581,29 @@ fn get_at(
 
 /// 修改原生会话标题（仅标题，不触碰任何对话内容）。
 pub fn rename_title(ctx: &ToolContext, native_id: &str, title: &str) -> Result<(), AppError> {
-    with_server(ctx, |port, authorization| {
-        rename_at(port, authorization, native_id, title)
+    with_server(ctx, DEFAULT_OP_TIMEOUT, |port, authorization| {
+        rename_at_timed(port, authorization, native_id, title, DEFAULT_OP_TIMEOUT)
     })
 }
 
+#[cfg(test)]
 fn rename_at(
     port: u16,
     authorization: Option<&str>,
     native_id: &str,
     title: &str,
 ) -> Result<(), AppError> {
-    let routes = resolve_routes(port, authorization)?;
+    rename_at_timed(port, authorization, native_id, title, DEFAULT_OP_TIMEOUT)
+}
+
+fn rename_at_timed(
+    port: u16,
+    authorization: Option<&str>,
+    native_id: &str,
+    title: &str,
+    timeout: Duration,
+) -> Result<(), AppError> {
+    let routes = resolve_routes(port, authorization, timeout)?;
     if !routes.rename {
         return Err(AppError::new(
             "NATIVE_API_UNSUPPORTED",
@@ -538,7 +612,15 @@ fn rename_at(
     }
     let path = routes.session_path(native_id);
     let body = serde_json::json!({ "title": title }).to_string();
-    let response = http::request("127.0.0.1", port, "PATCH", &path, Some(&body), authorization)?;
+    let response = http::request_with_timeout(
+        "127.0.0.1",
+        port,
+        "PATCH",
+        &path,
+        Some(&body),
+        authorization,
+        timeout,
+    )?;
     if !(200..300).contains(&response.status) {
         return Err(http_failure(
             "NATIVE_RENAME_FAILED",
@@ -553,17 +635,27 @@ fn rename_at(
 
 /// 删除原生会话。仅用于补偿「会话已创建但未能保存关联」的回滚场景。
 pub fn delete(ctx: &ToolContext, native_id: &str) -> Result<(), AppError> {
-    with_server(ctx, |port, authorization| {
-        delete_at(port, authorization, native_id)
+    with_server(ctx, DELETE_TIMEOUT, |port, authorization| {
+        delete_at_timed(port, authorization, native_id, DELETE_TIMEOUT)
     })
 }
 
+#[cfg(test)]
 fn delete_at(
     port: u16,
     authorization: Option<&str>,
     native_id: &str,
 ) -> Result<(), AppError> {
-    let routes = resolve_routes(port, authorization)?;
+    delete_at_timed(port, authorization, native_id, DEFAULT_OP_TIMEOUT)
+}
+
+fn delete_at_timed(
+    port: u16,
+    authorization: Option<&str>,
+    native_id: &str,
+    timeout: Duration,
+) -> Result<(), AppError> {
+    let routes = resolve_routes(port, authorization, timeout)?;
     if !routes.delete {
         return Err(AppError::new(
             "NATIVE_API_UNSUPPORTED",
@@ -571,7 +663,15 @@ fn delete_at(
         ));
     }
     let path = routes.session_path(native_id);
-    let response = http::request("127.0.0.1", port, "DELETE", &path, None, authorization)?;
+    let response = http::request_with_timeout(
+        "127.0.0.1",
+        port,
+        "DELETE",
+        &path,
+        None,
+        authorization,
+        timeout,
+    )?;
     if response.status == 404 {
         return Ok(());
     }
