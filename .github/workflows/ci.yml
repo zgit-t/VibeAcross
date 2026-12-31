@@ -53,4 +53,22 @@ jobs:
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Cargo test
-        run: cargo test --locked --no-fail-fast --manifest-path src-tauri/Cargo.toml
+        id: cargo_test
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast --manifest-path src-tauri/Cargo.toml 2>&1 | tee cargo-test.log
+
+      - name: Report test failures
+        if: failure() && steps.cargo_test.outcome == 'failure'
+        run: |
+          if [ -f cargo-test.log ]; then
+            node - <<'NODE'
+          const fs = require("fs");
+          const lines = fs.readFileSync("cargo-test.log", "utf8").split(/\r?\n/);
+          for (const line of lines.slice(-150)) {
+            if (!line.trim()) continue;
+            const msg = line.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+            console.log("::error::" + msg.slice(0, 8000));
+          }
+          NODE
+          fi
