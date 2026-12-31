@@ -759,10 +759,8 @@ fn http_failure(
     if !detail.is_empty() {
         message.push_str(&format!("服务响应：{detail}"));
     }
-    message.push_str(&format!(
-        "（诊断日志：{}）",
-        diagnostics::log_path().display()
-    ));
+    // 不在错误消息中输出日志文件路径（系统临时目录包含用户名）；仅提示受控入口。
+    message.push_str("（已记录诊断日志，可在「设置 → 诊断日志」中查看或导出。）");
     AppError::new(code, message)
 }
 
@@ -1557,5 +1555,34 @@ mod tests {
         let authorization = http::basic_authorization("opencode", "whatever");
         let info = create_at(server.port, Some(&authorization), r"D:\test", None).unwrap();
         assert_eq!(info.native_id, "ses_classic");
+    }
+
+    #[test]
+    fn http_failure_message_does_not_expose_log_path() {
+        let response = http::HttpResponse {
+            status: 500,
+            headers: vec![("Allow".to_string(), "GET".to_string())],
+            body: "{\"error\":\"boom\"}".to_string(),
+        };
+        let error = http_failure(
+            "NATIVE_CREATE_FAILED",
+            "创建原生会话",
+            "POST",
+            "/api/session?directory=secret",
+            &response,
+        );
+        assert!(error.message.contains("已记录诊断日志"));
+        let log_path = diagnostics::log_path().to_string_lossy().to_string();
+        assert!(
+            !error.message.contains(&log_path),
+            "错误消息不得暴露日志文件路径：{}",
+            error.message
+        );
+        assert!(!error.message.contains("诊断日志："));
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            if !home.is_empty() {
+                assert!(!error.message.contains(&home), "错误消息不得暴露用户主目录");
+            }
+        }
     }
 }
