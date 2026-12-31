@@ -5,6 +5,7 @@ import { RevisionProvider } from "./context/RevisionContext";
 import { ProjectsProvider } from "./context/ProjectsContext";
 import { ToolsProvider } from "./context/ToolsContext";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
+import { ToastProvider } from "./components/ui/Toast";
 import { AppShell } from "./components/layout/AppShell";
 
 export function App() {
@@ -16,7 +17,9 @@ export function App() {
             <ProjectsProvider>
               <ToolsProvider>
                 <WorkspaceProvider>
-                  <AppShell />
+                  <ToastProvider>
+                    <AppShell />
+                  </ToastProvider>
                 </WorkspaceProvider>
               </ToolsProvider>
             </ProjectsProvider>

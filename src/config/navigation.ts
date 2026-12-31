@@ -1,9 +1,9 @@
 import {
+  BookOpen,
   FolderKanban,
-  GraduationCap,
   LayoutDashboard,
-  ListChecks,
-  RotateCcw,
+  ListTodo,
+  MessagesSquare,
   Settings,
   Wrench,
 } from "lucide-react";
@@ -18,17 +18,27 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-/** 主侧边栏导航。 */
-export const PRIMARY_NAV: NavItem[] = [
-  { id: "overview", labelKey: "nav.overview", icon: LayoutDashboard },
+/** Studio Rail 分组（D1.3 §1）：工作 / 资源 / 系统。 */
+export const WORK_NAV: NavItem[] = [
+  { id: "home", labelKey: "nav.home", icon: LayoutDashboard },
   { id: "projects", labelKey: "nav.projects", icon: FolderKanban },
-  { id: "tools", labelKey: "nav.tools", icon: Wrench },
-  { id: "tutorials", labelKey: "nav.tutorials", icon: GraduationCap },
-  { id: "tasks", labelKey: "nav.tasks", icon: ListChecks },
-  { id: "sessions", labelKey: "nav.sessions", icon: RotateCcw },
+  { id: "sessions", labelKey: "nav.sessions", icon: MessagesSquare },
+  { id: "tasks", labelKey: "nav.tasks", icon: ListTodo },
 ];
 
-/** 侧边栏底部导航，与主导航区分。 */
-export const SECONDARY_NAV: NavItem[] = [
+export const RESOURCE_NAV: NavItem[] = [
+  { id: "tools", labelKey: "nav.tools", icon: Wrench },
+  { id: "tutorials", labelKey: "nav.tutorials", icon: BookOpen },
+];
+
+/** 左轨底部系统入口。 */
+export const SYSTEM_NAV: NavItem[] = [
   { id: "settings", labelKey: "nav.settings", icon: Settings },
+];
+
+/** 全部页面导航（命令面板等使用）。 */
+export const ALL_NAV: NavItem[] = [
+  ...WORK_NAV,
+  ...RESOURCE_NAV,
+  ...SYSTEM_NAV,
 ];

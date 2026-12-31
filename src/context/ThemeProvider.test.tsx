@@ -148,8 +148,10 @@ describe("ThemeProvider 主题单一实现", () => {
     await waitFor(() =>
       expect(screen.getByTestId("mode")).toHaveTextContent("aurora"),
     );
-    expect(document.documentElement.dataset.theme).toBe("aurora");
-    expect(document.documentElement.dataset.themeMode).toBe("aurora");
+    await waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("aurora");
+      expect(document.documentElement.dataset.themeMode).toBe("aurora");
+    });
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("aurora");
     expect(screen.getByTestId("dark")).toHaveTextContent("true");
     expect(mocks.updateSettings).not.toHaveBeenCalled();

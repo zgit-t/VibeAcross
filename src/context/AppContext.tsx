@@ -22,7 +22,9 @@ import {
   isAutoCheckSnoozed,
 } from "../services/updater";
 import type { AppSettings } from "../types/domain";
-import type { ViewId } from "../types/navigation";
+import type { RouteParams, ViewId } from "../types/navigation";
+import { getTutorial } from "../features/tutorials/tutorials";
+import { clearRouteParams, navigateTo, useRoute } from "./navigation";
 
 const EMPTY_SETTINGS: AppSettings = {
   defaultProjectFolder: null,
@@ -35,6 +37,8 @@ const EMPTY_SETTINGS: AppSettings = {
 
 /** 界面语言的本地偏好键（SQLite 为主，localStorage 用于快速启动）。 */
 const LANGUAGE_STORAGE_KEY = "vibeacross.language";
+/** 左轨折叠偏好的本地键（D1.5：≥1280 默认展开，<1280 默认折叠）。 */
+const SIDEBAR_STORAGE_KEY = "vibeacross.sidebarCollapsed";
 
 function readStoredLanguage(): Locale {
   return normalizeLocale(readPreference(LANGUAGE_STORAGE_KEY));
@@ -44,12 +48,23 @@ function persistLanguage(locale: Locale): void {
   writePreference(LANGUAGE_STORAGE_KEY, locale);
 }
 
+function readSidebarCollapsed(): boolean {
+  const stored = readPreference(SIDEBAR_STORAGE_KEY);
+  if (stored === "1") {
+    return true;
+  }
+  if (stored === "0") {
+    return false;
+  }
+  return typeof window !== "undefined" ? window.innerWidth < 1280 : false;
+}
+
 // 首帧前同步模块级语言，避免格式化工具与粗粒度组件使用过期语言。
 setActiveLocale(readStoredLanguage());
 
 interface AppContextValue {
   activeView: ViewId;
-  navigate: (view: ViewId) => void;
+  navigate: (view: ViewId, params?: RouteParams) => void;
   /** 打开 Projects 页面并定位到指定项目的详情弹窗（深链）。 */
   openProject: (projectId: string) => void;
   /** 待处理的项目深链 id；由 Projects 页面消费后清除。 */
@@ -109,16 +124,10 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [activeView, setActiveView] = useState<ViewId>("overview");
-  const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
-  const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
-  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
-  const [pendingTutorial, setPendingTutorial] = useState<{
-    toolId: string;
-    name: string;
-    anchor: string | null;
-  } | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const route = useRoute();
+  const activeView = route.view;
+  const tutorialNamesRef = useRef(new Map<string, string>());
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [aboutOpen, setAboutOpen] = useState(false);
 
   const [settings, setSettings] = useState<AppSettings>(EMPTY_SETTINGS);
@@ -186,59 +195,70 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [settingsLoaded, settings.autoUpdate]);
 
-  const navigate = useCallback((view: ViewId) => {
-    setPendingProjectId(null);
-    setPendingTaskId(null);
-    setPendingSessionId(null);
-    setPendingTutorial(null);
-    setActiveView(view);
+  const navigate = useCallback((view: ViewId, params?: RouteParams) => {
+    navigateTo(view, params ?? {});
   }, []);
 
   const openProject = useCallback((projectId: string) => {
-    setPendingTaskId(null);
-    setPendingSessionId(null);
-    setPendingTutorial(null);
-    setPendingProjectId(projectId);
-    setActiveView("projects");
+    navigateTo("projects", { projectId });
   }, []);
 
-  const clearPendingProject = useCallback(() => setPendingProjectId(null), []);
+  const clearPendingProject = useCallback(() => {
+    clearRouteParams(["projectId"]);
+  }, []);
 
   const openTask = useCallback((taskId: string) => {
-    setPendingProjectId(null);
-    setPendingSessionId(null);
-    setPendingTutorial(null);
-    setPendingTaskId(taskId);
-    setActiveView("tasks");
+    navigateTo("tasks", { taskId });
   }, []);
 
-  const clearPendingTask = useCallback(() => setPendingTaskId(null), []);
+  const clearPendingTask = useCallback(() => {
+    clearRouteParams(["taskId"]);
+  }, []);
 
   const openSession = useCallback((sessionId: string) => {
-    setPendingProjectId(null);
-    setPendingTaskId(null);
-    setPendingTutorial(null);
-    setPendingSessionId(sessionId);
-    setActiveView("sessions");
+    navigateTo("sessions", { tab: "contexts", contextId: sessionId });
   }, []);
 
-  const clearPendingSession = useCallback(() => setPendingSessionId(null), []);
+  const clearPendingSession = useCallback(() => {
+    clearRouteParams(["contextId"]);
+  }, []);
 
   const openTutorial = useCallback(
     (toolId: string, name: string, anchor?: string | null) => {
-      setPendingProjectId(null);
-      setPendingTaskId(null);
-      setPendingSessionId(null);
-      setPendingTutorial({ toolId, name, anchor: anchor ?? null });
-      setActiveView("tutorials");
+      tutorialNamesRef.current.set(toolId, name);
+      navigateTo("tutorials", {
+        toolId,
+        ...(anchor ? { anchor } : {}),
+      });
     },
     [],
   );
 
-  const clearPendingTutorial = useCallback(
-    () => setPendingTutorial(null),
-    [],
-  );
+  const clearPendingTutorial = useCallback(() => {
+    clearRouteParams(["toolId", "anchor"]);
+  }, []);
+
+  // 深链字段由同一路由 store 派生（兼容 Stage 4 前各页面对 pending* 的消费）。
+  const pendingProjectId =
+    route.view === "projects" ? (route.params.projectId ?? null) : null;
+  const pendingTaskId =
+    route.view === "tasks" ? (route.params.taskId ?? null) : null;
+  const pendingSessionId =
+    route.view === "sessions" ? (route.params.contextId ?? null) : null;
+  const pendingTutorial = useMemo(() => {
+    if (route.view !== "tutorials" || !route.params.toolId) {
+      return null;
+    }
+    const toolId = route.params.toolId;
+    return {
+      toolId,
+      name:
+        tutorialNamesRef.current.get(toolId) ??
+        getTutorial(toolId)?.toolName ??
+        toolId,
+      anchor: route.params.anchor ?? null,
+    };
+  }, [route]);
 
   /** 将设置写入 SQLite；失败时保留现有设置并提示。 */
   const persistSettings = useCallback(async (patch: Partial<AppSettings>) => {
@@ -295,7 +315,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => !prev);
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      writePreference(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      return next;
+    });
   }, []);
 
   const openAbout = useCallback(() => setAboutOpen(true), []);

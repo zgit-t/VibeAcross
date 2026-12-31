@@ -48,10 +48,11 @@ export const zhCN = {
   "error.saveSettings": "保存设置失败。",
 
   // 导航与外壳
+  "nav.home": "工作台",
   "nav.overview": "概览",
   "nav.projects": "项目",
   "nav.tools": "工具",
-  "nav.tutorials": "教程中心",
+  "nav.tutorials": "教程",
   "nav.tasks": "任务",
   "nav.sessions": "会话",
   "nav.settings": "设置",
@@ -59,6 +60,28 @@ export const zhCN = {
   "nav.primary": "主导航",
   "nav.collapseSidebar": "折叠侧边栏",
   "nav.expandSidebar": "展开侧边栏",
+  "nav.skipToContent": "跳到主内容",
+  "nav.group.work": "工作",
+  "nav.group.resources": "资源",
+  "nav.group.system": "系统",
+
+  // 命令栏与命令面板
+  "commandBar.breadcrumbAria": "当前位置",
+  "commandBar.searchTrigger": "搜索或运行命令…",
+  "commandBar.searchAria": "打开命令面板",
+  "palette.title": "命令面板",
+  "palette.placeholder": "搜索页面、对象或运行命令…",
+  "palette.navigation": "导航",
+  "palette.theme": "主题",
+  "palette.pageActions": "页面动作",
+  "palette.groupProjects": "项目",
+  "palette.groupTasks": "任务",
+  "palette.groupSessions": "工作上下文",
+  "palette.groupTools": "工具",
+  "palette.groupTutorials": "教程",
+  "palette.searching": "正在搜索…",
+  "palette.desktopOnly": "对象搜索仅在桌面应用中可用。",
+  "palette.currentTheme": "当前",
 
   // UI 控件默认文案
   "ui.search": "搜索",

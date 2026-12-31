@@ -51,6 +51,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "error.saveSettings": "Failed to save settings.",
 
   // Navigation & shell
+  "nav.home": "Home",
   "nav.overview": "Overview",
   "nav.projects": "Projects",
   "nav.tools": "Tools",
@@ -62,6 +63,28 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "nav.primary": "Primary navigation",
   "nav.collapseSidebar": "Collapse sidebar",
   "nav.expandSidebar": "Expand sidebar",
+  "nav.skipToContent": "Skip to main content",
+  "nav.group.work": "Work",
+  "nav.group.resources": "Resources",
+  "nav.group.system": "System",
+
+  // Command bar & command palette
+  "commandBar.breadcrumbAria": "Current location",
+  "commandBar.searchTrigger": "Search or run a command…",
+  "commandBar.searchAria": "Open command palette",
+  "palette.title": "Command palette",
+  "palette.placeholder": "Search pages, items, or run a command…",
+  "palette.navigation": "Navigation",
+  "palette.theme": "Theme",
+  "palette.pageActions": "Page actions",
+  "palette.groupProjects": "Projects",
+  "palette.groupTasks": "Tasks",
+  "palette.groupSessions": "Work contexts",
+  "palette.groupTools": "Tools",
+  "palette.groupTutorials": "Tutorials",
+  "palette.searching": "Searching…",
+  "palette.desktopOnly": "Object search is only available in the desktop app.",
+  "palette.currentTheme": "Current",
 
   // UI control defaults
   "ui.search": "Search",

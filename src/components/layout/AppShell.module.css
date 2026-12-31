@@ -1,25 +1,64 @@
 .shell {
   display: flex;
   height: 100%;
-  background: var(--color-window-bg);
+  color: var(--text);
+  background: var(--bg);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
 }
 
 .main {
   flex: 1;
-  min-width: 0;
-  height: 100%;
+  min-height: 0;
   overflow-y: auto;
-  background: var(--color-content-bg);
+  background: var(--bg);
+}
+
+.main:focus {
+  outline: none;
 }
 
 .content {
   max-width: var(--content-max-width);
   margin: 0 auto;
-  padding: var(--space-7) var(--space-7) var(--space-8);
+  padding: var(--space-6) var(--space-7) var(--space-8);
 }
 
-@media (max-width: 720px) {
+.skipLink {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-3);
+  z-index: var(--z-menu);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skipLink:focus {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  transform: translateY(0);
+}
+
+@media (max-width: 1100px) {
   .content {
-    padding: var(--space-5) var(--space-4) var(--space-6);
+    padding: var(--space-5) var(--space-5) var(--space-7);
+  }
+}
+
+@media (max-width: 900px) {
+  .content {
+    padding: var(--space-4) var(--space-4) var(--space-6);
   }
 }

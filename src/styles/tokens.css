@@ -46,8 +46,8 @@
   --font-size-2xl: 24px;
   --font-size-3xl: 28px;
 
-  /* 布局尺寸 */
-  --sidebar-width: 220px;
+  /* 布局尺寸（Studio Rail：展开 200 / 折叠 56；命令栏 52） */
+  --sidebar-width: 200px;
   --sidebar-width-collapsed: 56px;
   --topbar-height: 52px;
   --content-max-width: 1180px;
