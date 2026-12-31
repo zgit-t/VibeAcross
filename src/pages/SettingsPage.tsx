@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { FolderOpen, FolderX, Monitor, Moon, Sun } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { useTheme } from "../context/ThemeProvider";
 import { useTools } from "../context/ToolsContext";
 import { LOCALE_LABEL, SUPPORTED_LOCALES, useI18n } from "../i18n";
 import type { Locale } from "../i18n";
@@ -28,8 +29,6 @@ import styles from "./SettingsPage.module.css";
 /** 设置页面。所有可交互项均写入本机 SQLite 数据库。 */
 export function SettingsPage() {
   const {
-    themeMode,
-    setThemeMode,
     defaultProjectFolder,
     setDefaultProjectFolder,
     showLastContextOnStartup,
@@ -45,20 +44,25 @@ export function SettingsPage() {
     navigate,
   } = useApp();
   const { t } = useI18n();
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const { tools, setDefaultTool } = useTools();
 
   const themeOptions = useMemo(
     () => [
       {
-        value: "light" as ThemeMode,
-        label: t("settings.themeLight"),
-        icon: <Sun size={14} aria-hidden="true" />,
-      },
-      {
-        value: "dark" as ThemeMode,
-        label: t("settings.themeDark"),
+        value: "midnight" as ThemeMode,
+        label: t("settings.themeMidnight"),
         icon: <Moon size={14} aria-hidden="true" />,
       },
+      {
+        value: "cloud" as ThemeMode,
+        label: t("settings.themeCloud"),
+        icon: <Sun size={14} aria-hidden="true" />,
+      },
+      { value: "aurora" as ThemeMode, label: t("settings.themeAurora") },
+      { value: "mint" as ThemeMode, label: t("settings.themeMint") },
+      { value: "sunset" as ThemeMode, label: t("settings.themeSunset") },
+      { value: "oled" as ThemeMode, label: t("settings.themeOled") },
       {
         value: "system" as ThemeMode,
         label: t("settings.themeSystem"),
@@ -208,7 +212,7 @@ export function SettingsPage() {
             ariaLabel={t("settings.themeAria")}
             options={themeOptions}
             value={themeMode}
-            onChange={setThemeMode}
+            onChange={(next) => void setThemeMode(next)}
           />
         </SettingsRow>
       </SettingsGroup>

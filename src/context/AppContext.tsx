@@ -8,13 +8,6 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import {
-  applyTheme,
-  normalizeThemeMode,
-  persistThemeMode,
-  readStoredThemeMode,
-  resolveTheme,
-} from "./theme";
 import { isDesktopRuntime, toErrorMessage } from "../services/backend";
 import { getSettings, updateSettings } from "../services/settings";
 import { readPreference, writePreference } from "../services/preferences";
@@ -29,7 +22,7 @@ import {
   isAutoCheckSnoozed,
 } from "../services/updater";
 import type { AppSettings } from "../types/domain";
-import type { ResolvedTheme, ThemeMode, ViewId } from "../types/navigation";
+import type { ViewId } from "../types/navigation";
 
 const EMPTY_SETTINGS: AppSettings = {
   defaultProjectFolder: null,
@@ -83,10 +76,6 @@ interface AppContextValue {
   } | null;
   clearPendingTutorial: () => void;
 
-  themeMode: ThemeMode;
-  resolvedTheme: ResolvedTheme;
-  setThemeMode: (mode: ThemeMode) => void;
-
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
 
@@ -129,10 +118,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     name: string;
     anchor: string | null;
   } | null>(null);
-  const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredThemeMode);
-  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() =>
-    resolveTheme("system"),
-  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
 
@@ -157,9 +142,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           return;
         }
         setSettings(loaded);
-        if (loaded.theme) {
-          setThemeModeState(normalizeThemeMode(loaded.theme));
-        }
         if (loaded.language) {
           const stored = normalizeLocale(loaded.language);
           setLanguageState(stored);
@@ -203,23 +185,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.clearInterval(interval);
     };
   }, [settingsLoaded, settings.autoUpdate]);
-
-  // 跟随系统主题变化（仅在 system 模式下生效）。
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleChange = (event: MediaQueryListEvent) => {
-      setSystemTheme(event.matches ? "dark" : "light");
-    };
-    media.addEventListener("change", handleChange);
-    return () => media.removeEventListener("change", handleChange);
-  }, []);
-
-  const resolvedTheme: ResolvedTheme =
-    themeMode === "system" ? systemTheme : themeMode;
-
-  useEffect(() => {
-    applyTheme(resolvedTheme);
-  }, [resolvedTheme]);
 
   const navigate = useCallback((view: ViewId) => {
     setPendingProjectId(null);
@@ -291,15 +256,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const setThemeMode = useCallback(
-    (mode: ThemeMode) => {
-      setThemeModeState(mode);
-      persistThemeMode(mode);
-      void persistSettings({ theme: mode });
-    },
-    [persistSettings],
-  );
-
   const setDefaultProjectFolder = useCallback(
     (folder: string | null) => {
       void persistSettings({ defaultProjectFolder: folder });
@@ -362,9 +318,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       openTutorial,
       pendingTutorial,
       clearPendingTutorial,
-      themeMode,
-      resolvedTheme,
-      setThemeMode,
       sidebarCollapsed,
       toggleSidebar,
       settings,
@@ -400,9 +353,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       openTutorial,
       pendingTutorial,
       clearPendingTutorial,
-      themeMode,
-      resolvedTheme,
-      setThemeMode,
       sidebarCollapsed,
       toggleSidebar,
       settings,

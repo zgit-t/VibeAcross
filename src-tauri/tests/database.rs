@@ -687,7 +687,8 @@ fn settings_roundtrip_and_validation() {
 
     let initial = settings::get_settings(&conn).unwrap();
     assert!(initial.default_project_folder.is_none());
-    assert!(initial.theme.is_none());
+    // N3 严格读取：主题缺失时读取为 `system`。
+    assert_eq!(initial.theme.as_deref(), Some("system"));
     // 「显示最近的工作上下文」默认为开启（缺失即 true）。
     assert!(initial.show_last_context_on_startup);
     assert!(!initial.auto_restore_last_context);
@@ -706,7 +707,8 @@ fn settings_roundtrip_and_validation() {
         },
     )
     .unwrap();
-    assert_eq!(saved.theme.as_deref(), Some("dark"));
+    // N3 写入规范化：历史别名 `dark` 保存为规范 ID `midnight`。
+    assert_eq!(saved.theme.as_deref(), Some("midnight"));
     assert!(saved.default_project_folder.is_some());
     assert!(saved.show_last_context_on_startup);
     assert!(saved.auto_restore_last_context);
@@ -729,7 +731,7 @@ fn settings_roundtrip_and_validation() {
     assert_eq!(invalid.code, "PATH_NOT_FOUND");
 
     let unchanged = settings::get_settings(&conn).unwrap();
-    assert_eq!(unchanged.theme.as_deref(), Some("dark"));
+    assert_eq!(unchanged.theme.as_deref(), Some("midnight"));
 
     // 传入空值应清除对应设置。
     let cleared = settings::update_settings(
@@ -744,11 +746,132 @@ fn settings_roundtrip_and_validation() {
         },
     )
     .unwrap();
-    assert!(cleared.theme.is_none());
+    // null / 空串删除键，读取时按 `system`。
+    assert_eq!(cleared.theme.as_deref(), Some("system"));
+    assert!(settings::read_setting(&conn, "theme").unwrap().is_none());
     assert!(cleared.default_project_folder.is_none());
     assert!(cleared.language.is_none());
     // 显式关闭会被持久化为 false（而非回落为默认的 true）。
     assert!(!cleared.show_last_context_on_startup);
+}
+
+#[test]
+fn settings_theme_write_normalization() {
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let input = |theme: Option<&str>| AppSettings {
+        default_project_folder: None,
+        theme: theme.map(str::to_string),
+        show_last_context_on_startup: true,
+        auto_restore_last_context: false,
+        language: None,
+        auto_update: false,
+    };
+
+    // 7 个规范值（含大小写 / 空白变体）→ 保存为小写规范 ID；历史别名 light/dark → 规范化。
+    let cases = [
+        ("midnight", "midnight"),
+        ("cloud", "cloud"),
+        ("aurora", "aurora"),
+        ("mint", "mint"),
+        ("sunset", "sunset"),
+        ("oled", "oled"),
+        ("system", "system"),
+        (" MIDNIGHT ", "midnight"),
+        ("Cloud", "cloud"),
+        ("light", "cloud"),
+        (" Dark ", "midnight"),
+    ];
+    for (raw, expected) in cases {
+        let saved = settings::update_settings(&conn, input(Some(raw))).unwrap();
+        assert_eq!(saved.theme.as_deref(), Some(expected), "input={raw:?}");
+        assert_eq!(
+            settings::read_setting(&conn, "theme").unwrap().as_deref(),
+            Some(expected),
+            "数据库应保存规范 ID（input={raw:?}）"
+        );
+    }
+
+    // 未知主题：整次 update_settings 不落库任何字段（folder / language / flags 均保持原值）。
+    let workspace = temp_dir();
+    let invalid = settings::update_settings(
+        &conn,
+        AppSettings {
+            default_project_folder: Some(workspace.path().to_string_lossy().into_owned()),
+            theme: Some("SOLARIZED".into()),
+            show_last_context_on_startup: false,
+            auto_restore_last_context: true,
+            language: Some("en-US".into()),
+            auto_update: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(invalid.code, "SETTING_INVALID_THEME");
+    for name in ["midnight", "cloud", "aurora", "mint", "sunset", "oled", "system"] {
+        assert!(invalid.message.contains(name), "错误消息应列出 {name}");
+    }
+    let after = settings::get_settings(&conn).unwrap();
+    assert_eq!(after.theme.as_deref(), Some("midnight"), "上次成功保存的主题不变");
+    assert!(after.default_project_folder.is_none());
+    assert!(after.language.is_none());
+    assert!(after.show_last_context_on_startup);
+    assert!(!after.auto_restore_last_context);
+    assert!(!after.auto_update);
+
+    // null / 空串删除键，读取按 system。
+    for cleared_input in [None, Some(""), Some("   ")] {
+        let cleared = settings::update_settings(&conn, input(cleared_input)).unwrap();
+        assert_eq!(cleared.theme.as_deref(), Some("system"));
+        assert!(settings::read_setting(&conn, "theme").unwrap().is_none());
+    }
+}
+
+#[test]
+fn settings_theme_strict_read() {
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn().unwrap();
+    let set_raw = |value: &str| {
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES ('theme', ?1, '2026-01-01T00:00:00.000Z')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            [value],
+        )
+        .unwrap();
+    };
+
+    // 规范值原样；历史别名映射；大小写异常 / 空白 / 未知 / 空串一律 system；读取不回写数据库。
+    let cases = [
+        ("midnight", "midnight"),
+        ("cloud", "cloud"),
+        ("aurora", "aurora"),
+        ("mint", "mint"),
+        ("sunset", "sunset"),
+        ("oled", "oled"),
+        ("system", "system"),
+        ("light", "cloud"),
+        ("dark", "midnight"),
+        ("MIDNIGHT", "system"),
+        ("light ", "system"),
+        ("solarized", "system"),
+        ("", "system"),
+    ];
+    for (raw, expected) in cases {
+        set_raw(raw);
+        let loaded = settings::get_settings(&conn).unwrap();
+        assert_eq!(loaded.theme.as_deref(), Some(expected), "raw={raw:?}");
+        assert_eq!(
+            settings::read_setting(&conn, "theme").unwrap().as_deref(),
+            Some(raw),
+            "读取不得改写数据库（raw={raw:?}）"
+        );
+    }
+
+    // 缺失 → system。
+    conn.execute("DELETE FROM app_settings WHERE key = 'theme'", [])
+        .unwrap();
+    let missing = settings::get_settings(&conn).unwrap();
+    assert_eq!(missing.theme.as_deref(), Some("system"));
+    assert!(settings::read_setting(&conn, "theme").unwrap().is_none());
 }
 
 #[test]
@@ -801,7 +924,7 @@ fn tasks_and_settings_persist_across_reopen() {
             &conn,
             AppSettings {
                 default_project_folder: None,
-                theme: Some("dark".to_string()),
+                theme: Some("sunset".to_string()),
                 show_last_context_on_startup: true,
                 auto_restore_last_context: true,
                 language: Some("en-US".to_string()),
@@ -824,7 +947,7 @@ fn tasks_and_settings_persist_across_reopen() {
     assert_eq!(reloaded.due_date.as_deref(), Some("2026-12-31"));
 
     let loaded = settings::get_settings(&conn).unwrap();
-    assert_eq!(loaded.theme.as_deref(), Some("dark"));
+    assert_eq!(loaded.theme.as_deref(), Some("sunset"));
     assert_eq!(loaded.language.as_deref(), Some("en-US"));
     assert!(loaded.auto_restore_last_context);
 }

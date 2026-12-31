@@ -21,7 +21,49 @@ pub fn diagnostics_verbose_enabled(conn: &Connection) -> Result<bool, AppError> 
     Ok(read_setting(conn, KEY_DIAGNOSTICS_VERBOSE)?.as_deref() == Some("1"))
 }
 
-const VALID_THEMES: &[&str] = &["light", "dark", "system"];
+/// 规范主题值域（N3）：6 套显式色板 + `system`；历史别名 `light`/`dark` 写入时规范化。
+const VALID_THEMES: &[&str] = &[
+    "midnight",
+    "cloud",
+    "aurora",
+    "mint",
+    "sunset",
+    "oled",
+    "system",
+];
+
+/// 写入规范化：去首尾空白、小写；`light → cloud`、`dark → midnight`；空串视为清除。
+/// 未知非空值返回 `SETTING_INVALID_THEME`（消息列出 7 个合法值）。
+fn normalize_theme_for_write(raw: &str) -> Result<Option<String>, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let normalized = trimmed.to_ascii_lowercase();
+    let canonical = match normalized.as_str() {
+        "light" => "cloud",
+        "dark" => "midnight",
+        other if VALID_THEMES.contains(&other) => other,
+        _ => {
+            return Err(AppError::new(
+                "SETTING_INVALID_THEME",
+                "主题设置无效，仅支持 midnight、cloud、aurora、mint、sunset、oled、system。",
+            ));
+        }
+    };
+    Ok(Some(canonical.to_string()))
+}
+
+/// 读取规范化（严格读取）：规范 ID 原样；历史别名 `light → cloud`、`dark → midnight`；
+/// 缺失或其它异常值（含大小写异常）一律回落 `system`。永不回写数据库。
+fn normalize_theme_for_read(raw: Option<&str>) -> String {
+    match raw {
+        Some("light") => "cloud".to_string(),
+        Some("dark") => "midnight".to_string(),
+        Some(value) if VALID_THEMES.contains(&value) => value.to_string(),
+        _ => "system".to_string(),
+    }
+}
 
 /// 规范化界面语言：统一为 `zh-CN` / `en-US`，其余值视为非法。
 fn normalize_language(raw: &str) -> Result<String, AppError> {
@@ -92,7 +134,9 @@ pub fn get_settings(conn: &Connection) -> Result<AppSettings, AppError> {
     crate::native::diagnostics::set_verbose(diagnostics_verbose_enabled(conn)?);
     Ok(AppSettings {
         default_project_folder: read_setting(conn, KEY_DEFAULT_FOLDER)?,
-        theme: read_setting(conn, KEY_THEME)?,
+        theme: Some(normalize_theme_for_read(
+            read_setting(conn, KEY_THEME)?.as_deref(),
+        )),
         show_last_context_on_startup: read_flag_default_true(conn, KEY_SHOW_LAST_CONTEXT)?,
         auto_restore_last_context: read_flag(conn, KEY_AUTO_RESTORE)?,
         language: read_setting(conn, KEY_LANGUAGE)?,
@@ -153,17 +197,8 @@ pub fn update_settings(conn: &Connection, incoming: AppSettings) -> Result<AppSe
     };
 
     let theme = match incoming.theme.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => {
-            let normalized = raw.trim().to_ascii_lowercase();
-            if !VALID_THEMES.contains(&normalized.as_str()) {
-                return Err(AppError::new(
-                    "SETTING_INVALID_THEME",
-                    "主题设置无效，仅支持 light、dark、system。",
-                ));
-            }
-            Some(normalized)
-        }
-        _ => None,
+        Some(raw) => normalize_theme_for_write(raw)?,
+        None => None,
     };
 
     let language = match incoming.language.as_deref() {

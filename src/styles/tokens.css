@@ -1,16 +1,17 @@
 /**
- * VibeAcross 设计令牌（Design Tokens）。
+ * VibeAcross 设计令牌（D1.8 §1 冻结色板 / 主题规范）。
  *
- * 所有颜色、间距、圆角、字号、阴影均集中在此维护。
- * 组件样式中禁止硬编码颜色，必须引用这里的 CSS 变量。
- *
- * 主题通过 <html data-theme="light|dark"> 切换；
- * "system" 模式由前端在运行时解析为 light / dark 后写入该属性。
+ * - 37 个语义令牌 × 6 套显式主题（midnight / cloud / aurora / mint / sunset / oled）。
+ * - `<html data-theme>` 只取 6 个色板 ID 之一；`data-theme-mode` 取 7 值模式
+ *   （`system` 时由 ThemeProvider 解析为 cloud / midnight 写入 data-theme）。
+ * - 冻结色值不得在 Stage 3/4 自行调整；变更须先走设计变更审查。
+ * - 组件样式禁止硬编码颜色，一律引用本文件的语义令牌。
+ * - 末尾 `旧组件兼容别名` 仅为 Stage 3 过渡期保留（Stage 4 页面重构后移除）。
  */
 
 /* 与主题无关的通用令牌 */
 :root {
-  /* 间距 */
+  /* 间距（4 px 基准：4/8/12/16/20/24/32/40/48/64） */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -19,23 +20,31 @@
   --space-6: 24px;
   --space-7: 32px;
   --space-8: 40px;
+  --space-9: 48px;
+  --space-10: 64px;
 
-  /* 圆角 */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
+  /* 圆角：xs 4（徽标/键帽）、sm 6（输入/次按钮）、md 8（卡片/主按钮）、lg 12（抽屉/模态）、pill 999 */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
 
-  /* 字体 */
-  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui,
-    -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
+  /* 字体（D1.8 §1.4：不加载远程字体，中文回退优先系统字体） */
+  --font-sans: "Inter", "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI",
+    "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", "Noto Sans Mono CJK SC",
+    monospace;
 
+  /* 字号阶 */
+  --font-size-2xs: 11px;
   --font-size-xs: 12px;
   --font-size-sm: 13px;
   --font-size-md: 14px;
   --font-size-lg: 16px;
   --font-size-xl: 20px;
   --font-size-2xl: 24px;
+  --font-size-3xl: 28px;
 
   /* 布局尺寸 */
   --sidebar-width: 220px;
@@ -43,10 +52,11 @@
   --topbar-height: 52px;
   --content-max-width: 1180px;
 
-  /* 交互 */
+  /* 交互：动效时长与缓动（D1.8 §1.4：120 悬停 / 160 主题 / 180 浮层 / 220 页面） */
+  --ease-standard: cubic-bezier(0.2, 0.7, 0.2, 1);
   --transition-fast: 120ms ease;
   --transition-base: 180ms ease;
-  --focus-ring: 0 0 0 2px var(--color-content-bg), 0 0 0 4px var(--color-accent);
+  --transition-theme: 160ms ease;
 
   /* 层叠顺序：抽屉 < 模态弹窗 < 浮层菜单。
      模态弹窗可能从抽屉内打开（如项目详情里的新建会话），必须位于抽屉之上。 */
@@ -55,83 +65,335 @@
   --z-menu: 1200;
 }
 
-/* 深色主题（默认） */
+/* ===== 显式主题色板（D1.8 §1.2 冻结；37 个语义令牌） ===== */
+
+/* 默认午夜（未设置 data-theme 时的兜底，与 data-theme="midnight" 相同） */
 :root,
-:root[data-theme="dark"] {
+:root[data-theme="midnight"] {
   color-scheme: dark;
 
-  --color-window-bg: #0d0f13;
-  --color-sidebar-bg: #14171c;
-  --color-content-bg: #0f1116;
-  --color-panel: #171b21;
-  --color-panel-alt: #1d222a;
+  --bg: #0b1017;
+  --bg-subtle: #0e141d;
+  --surface: #131b26;
+  --surface-raised: #1a2432;
+  --surface-sunken: #0d131c;
+  --surface-hover: #1b2635;
+  --surface-active: #223043;
+  --border: #243041;
+  --border-strong: #5e718c;
 
-  --color-hover: #1b2028;
-  --color-selected: #1e2a40;
-  --color-selected-text: #dbe9ff;
+  --text: #e8eef7;
+  --text-secondary: #a9b7ca;
+  --text-tertiary: #7c8ca3;
+  --text-disabled: #5a6a80;
 
-  --color-border: #262b33;
-  --color-border-strong: #363d49;
+  --accent: #5b9dff;
+  --accent-hover: #79b0ff;
+  --accent-active: #4a88e8;
+  --accent-contrast: #0a1424;
+  --accent-soft: rgba(91, 157, 255, 0.16);
+  --accent-border: rgba(91, 157, 255, 0.45);
+  --focus-ring-color: #7fb3ff;
 
-  --color-text: #e6e9ee;
-  --color-text-secondary: #a3abb8;
-  --color-text-muted: #6f7885;
+  --success: #4cc38a;
+  --success-soft: rgba(76, 195, 138, 0.15);
+  --warning: #e6b450;
+  --warning-soft: rgba(230, 180, 80, 0.15);
+  --danger: #f2707c;
+  --danger-soft: rgba(242, 112, 124, 0.15);
+  --info: #6ab8f7;
+  --info-soft: rgba(106, 184, 247, 0.15);
 
-  --color-accent: #3b82f6;
-  --color-accent-hover: #2f74e0;
-  --color-accent-contrast: #ffffff;
-  --color-accent-soft: rgba(59, 130, 246, 0.16);
+  --overlay: rgba(4, 8, 14, 0.66);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 16px 40px rgba(0, 0, 0, 0.5);
 
-  --color-success: #3fb950;
-  --color-success-soft: rgba(63, 185, 80, 0.16);
-  --color-warning: #d29922;
-  --color-warning-soft: rgba(210, 153, 34, 0.16);
-  --color-danger: #f85149;
-  --color-danger-soft: rgba(248, 81, 73, 0.16);
-
-  --color-overlay: rgba(0, 0, 0, 0.55);
-
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --chart-1: #5b9dff;
+  --chart-2: #4cc38a;
+  --chart-3: #e6b450;
+  --chart-4: #c08cff;
+  --chart-5: #6ad5e8;
+  --chart-6: #f27c9b;
 }
 
-/* 浅色主题 */
-:root[data-theme="light"] {
+:root[data-theme="cloud"] {
   color-scheme: light;
 
-  --color-window-bg: #f3f4f6;
-  --color-sidebar-bg: #eceef1;
-  --color-content-bg: #f7f8fa;
-  --color-panel: #ffffff;
-  --color-panel-alt: #f1f3f6;
+  --bg: #f3f5f9;
+  --bg-subtle: #eaeef5;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f1f4f9;
+  --surface-hover: #eef2f8;
+  --surface-active: #e2e9f4;
+  --border: #dde3ec;
+  --border-strong: #7b8aa0;
 
-  --color-hover: #e9ecf0;
-  --color-selected: #dce7fb;
-  --color-selected-text: #14315e;
+  --text: #111827;
+  --text-secondary: #4b5768;
+  --text-tertiary: #6b7789;
+  --text-disabled: #9aa5b4;
 
-  --color-border: #dcdfe4;
-  --color-border-strong: #c3c8d0;
+  --accent: #2457e6;
+  --accent-hover: #1c49c6;
+  --accent-active: #163ca6;
+  --accent-contrast: #ffffff;
+  --accent-soft: #e7edfd;
+  --accent-border: #aec2fa;
+  --focus-ring-color: #2457e6;
 
-  --color-text: #1b1f24;
-  --color-text-secondary: #4d5560;
-  --color-text-muted: #7b828d;
+  --success: #18794e;
+  --success-soft: #e3f4eb;
+  --warning: #9a6200;
+  --warning-soft: #fbf0da;
+  --danger: #c0362c;
+  --danger-soft: #fbe8e6;
+  --info: #1d64c2;
+  --info-soft: #e5effc;
 
-  --color-accent: #2563eb;
-  --color-accent-hover: #1d4ed8;
-  --color-accent-contrast: #ffffff;
-  --color-accent-soft: rgba(37, 99, 235, 0.12);
+  --overlay: rgba(15, 23, 42, 0.42);
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.08);
+  --shadow-2: 0 16px 40px rgba(16, 24, 40, 0.16);
 
-  --color-success: #1a7f37;
-  --color-success-soft: rgba(26, 127, 55, 0.12);
-  --color-warning: #9a6700;
-  --color-warning-soft: rgba(154, 103, 0, 0.12);
-  --color-danger: #cf222e;
-  --color-danger-soft: rgba(207, 34, 46, 0.12);
+  --chart-1: #2457e6;
+  --chart-2: #0e8f6e;
+  --chart-3: #c97a12;
+  --chart-4: #7b4dff;
+  --chart-5: #0e9aab;
+  --chart-6: #d24a7a;
+}
 
-  --color-overlay: rgba(15, 17, 21, 0.35);
+:root[data-theme="aurora"] {
+  color-scheme: dark;
 
-  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.08);
-  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.12);
-  --shadow-lg: 0 16px 40px rgba(16, 24, 40, 0.18);
+  --bg: #0e0b1c;
+  --bg-subtle: #120f24;
+  --surface: #181430;
+  --surface-raised: #211b40;
+  --surface-sunken: #100d20;
+  --surface-hover: #221c42;
+  --surface-active: #2c2452;
+  --border: #302850;
+  --border-strong: #7565a4;
+
+  --text: #ece8fa;
+  --text-secondary: #b5acd6;
+  --text-tertiary: #8a80ae;
+  --text-disabled: #655c87;
+
+  --accent: #a78bfa;
+  --accent-hover: #bba3ff;
+  --accent-active: #8e70ee;
+  --accent-contrast: #150f2b;
+  --accent-soft: rgba(167, 139, 250, 0.16);
+  --accent-border: rgba(167, 139, 250, 0.45);
+  --focus-ring-color: #c2acff;
+
+  --success: #5fd3a4;
+  --success-soft: rgba(95, 211, 164, 0.15);
+  --warning: #efbf6a;
+  --warning-soft: rgba(239, 191, 106, 0.15);
+  --danger: #ff7d93;
+  --danger-soft: rgba(255, 125, 147, 0.15);
+  --info: #7dc8ff;
+  --info-soft: rgba(125, 200, 255, 0.15);
+
+  --overlay: rgba(6, 4, 14, 0.68);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.38);
+  --shadow-2: 0 16px 40px rgba(0, 0, 0, 0.52);
+
+  --chart-1: #a78bfa;
+  --chart-2: #5fd3a4;
+  --chart-3: #efbf6a;
+  --chart-4: #64d2e8;
+  --chart-5: #ff8fa8;
+  --chart-6: #7ea6ff;
+}
+
+:root[data-theme="mint"] {
+  color-scheme: light;
+
+  --bg: #f1f8f4;
+  --bg-subtle: #e6f2ec;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #eef6f1;
+  --surface-hover: #e9f4ee;
+  --surface-active: #dcebe3;
+  --border: #d4e3db;
+  --border-strong: #6e8c7f;
+
+  --text: #10231c;
+  --text-secondary: #445c51;
+  --text-tertiary: #647c71;
+  --text-disabled: #93a79d;
+
+  --accent: #0e7a5f;
+  --accent-hover: #0a6550;
+  --accent-active: #085240;
+  --accent-contrast: #ffffff;
+  --accent-soft: #dff2ea;
+  --accent-border: #9fd4c2;
+  --focus-ring-color: #0e7a5f;
+
+  --success: #157a4f;
+  --success-soft: #ddf2e7;
+  --warning: #8a5a00;
+  --warning-soft: #f7edd8;
+  --danger: #b83a32;
+  --danger-soft: #f8e4e2;
+  --info: #1b6aa8;
+  --info-soft: #e1eef9;
+
+  --overlay: rgba(9, 28, 20, 0.42);
+  --shadow-1: 0 1px 2px rgba(10, 40, 29, 0.08);
+  --shadow-2: 0 16px 40px rgba(10, 40, 29, 0.16);
+
+  --chart-1: #0e7a5f;
+  --chart-2: #2c6fd1;
+  --chart-3: #c08a16;
+  --chart-4: #8a5ad6;
+  --chart-5: #1e9ca8;
+  --chart-6: #cc5677;
+}
+
+:root[data-theme="sunset"] {
+  color-scheme: light;
+
+  --bg: #faf5ee;
+  --bg-subtle: #f3ebe0;
+  --surface: #fffdf9;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f6efe6;
+  --surface-hover: #f5ede3;
+  --surface-active: #ece1d3;
+  --border: #e6d9c8;
+  --border-strong: #97826b;
+
+  --text: #271a10;
+  --text-secondary: #5c4a3a;
+  --text-tertiary: #7d6a58;
+  --text-disabled: #a3937f;
+
+  --accent: #b2461f;
+  --accent-hover: #9a3a17;
+  --accent-active: #833012;
+  --accent-contrast: #ffffff;
+  --accent-soft: #f8e4da;
+  --accent-border: #e3b49b;
+  --focus-ring-color: #b2461f;
+
+  --success: #2f7a4f;
+  --success-soft: #e4f2e9;
+  --warning: #8a5c00;
+  --warning-soft: #f8ecd6;
+  --danger: #b23a2e;
+  --danger-soft: #f8e3e0;
+  --info: #2b66a6;
+  --info-soft: #e6eff9;
+
+  --overlay: rgba(38, 22, 10, 0.4);
+  --shadow-1: 0 1px 2px rgba(60, 36, 18, 0.1);
+  --shadow-2: 0 16px 40px rgba(60, 36, 18, 0.18);
+
+  --chart-1: #b2461f;
+  --chart-2: #2f7a4f;
+  --chart-3: #2b66a6;
+  --chart-4: #a05ebe;
+  --chart-5: #c08a16;
+  --chart-6: #1e8f8a;
+}
+
+/* 纯黑：无阴影 / 渐变 / 背景模糊；层级由描边 + 表面阶梯 + 间距与字重建立 */
+:root[data-theme="oled"] {
+  color-scheme: dark;
+
+  --bg: #000000;
+  --bg-subtle: #050505;
+  --surface: #0a0a0a;
+  --surface-raised: #121212;
+  --surface-sunken: #000000;
+  --surface-hover: #161616;
+  --surface-active: #202020;
+  --border: #242424;
+  --border-strong: #6a6a6a;
+
+  --text: #f2f2f2;
+  --text-secondary: #b3b3b3;
+  --text-tertiary: #858585;
+  --text-disabled: #5c5c5c;
+
+  --accent: #4d9bff;
+  --accent-hover: #70aeff;
+  --accent-active: #3a85ec;
+  --accent-contrast: #04101f;
+  --accent-soft: rgba(77, 155, 255, 0.14);
+  --accent-border: rgba(77, 155, 255, 0.42);
+  --focus-ring-color: #70aeff;
+
+  --success: #3fd08e;
+  --success-soft: rgba(63, 208, 142, 0.14);
+  --warning: #e8b84e;
+  --warning-soft: rgba(232, 184, 78, 0.14);
+  --danger: #ff6b7a;
+  --danger-soft: rgba(255, 107, 122, 0.14);
+  --info: #5fb6ff;
+  --info-soft: rgba(95, 182, 255, 0.14);
+
+  --overlay: rgba(0, 0, 0, 0.8);
+  --shadow-1: none;
+  --shadow-2: none;
+
+  --chart-1: #4d9bff;
+  --chart-2: #3fd08e;
+  --chart-3: #e8b84e;
+  --chart-4: #b98cff;
+  --chart-5: #57d3e0;
+  --chart-6: #ff7a9c;
+}
+
+/* ===== 旧组件兼容别名（Stage 3 过渡期；Stage 4 页面重构后移除） =====
+ * 仅将旧 `--color-*` / `--shadow-*` 名称映射到冻结语义令牌，不引入新色值。
+ * 三级文本约束（D1.8 §1.3 第 9 条）：`--color-text-muted` 映射到 `--text-secondary`，
+ * 避免旧组件在 cloud / mint 的 `bg` 底上出现低于 4.5:1 的三级文字。
+ * `--focus-ring` 维持旧组件的 box-shadow 用法；新组件使用 `--focus-ring-color` 绘制 outline。
+ */
+:root {
+  --color-window-bg: var(--bg);
+  --color-sidebar-bg: var(--bg-subtle);
+  --color-content-bg: var(--bg);
+  --color-panel: var(--surface);
+  --color-panel-alt: var(--surface-raised);
+  --color-hover: var(--surface-hover);
+  --color-selected: var(--accent-soft);
+  --color-selected-text: var(--text);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-secondary);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-contrast: var(--accent-contrast);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-overlay: var(--overlay);
+  --shadow-sm: var(--shadow-1);
+  --shadow-md: var(--shadow-1);
+  --shadow-lg: var(--shadow-2);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--focus-ring-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --transition-fast: 0ms;
+    --transition-base: 0ms;
+    --transition-theme: 0ms;
+  }
 }
