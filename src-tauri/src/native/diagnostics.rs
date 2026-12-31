@@ -1,58 +1,282 @@
-//! 轻量诊断日志。
+//! 诊断日志。
 //!
-//! VibeAcross 默认不保留任何日志，排查原生会话创建失败（例如 HTTP 405）时缺少证据。
-//! 本模块把 OpenCode 原生适配器的关键交互（服务启动、接口探测、请求与响应）追加写入
-//! 一个固定文件，用户复现后可直接把该文件发回分析。
+//! VibeAcross 默认只写 `warn` / `error` 级别日志；`info` / `debug` 仅在
+//! `app_settings` KV `diagnostics_verbose="1"` 开启时写入（默认关闭，避免干扰用户）。
+//! 日志写入固定文件（系统临时目录下的 `vibeacross-opencode.log`），通过常驻文件句柄
+//! 追加；单文件达到 2 MiB 时在写入前轮转为 `vibeacross-opencode.log.1`。
 //!
-//! 设计要点：
-//!  - 单文件、追加写入，路径固定在系统临时目录，便于用户查找与发送；
-//!  - 写入失败一律忽略，绝不影响主流程（诊断日志不是产品功能，可随时移除）；
-//!  - 用全局互斥串行写入，避免并发请求交叉破坏行结构。
+//! 安全约束：日志不写口令、响应正文、命令参数原文；路径中的用户名部分经
+//! [`redact_path`] 脱敏为 `<user>` 或 `~`。写入失败一律忽略，绝不影响主流程。
 
-use crate::error::AppError;
-use std::fs::OpenOptions;
+use crate::error::{AppError, ErrorKind};
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Once};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
-/// 串行化写入，保证每次追加是一整行。
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+/// 日志级别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
 
-/// 进程内首次写入时检查一次历史大小。
-static INIT: Once = Once::new();
+impl LogLevel {
+    fn label(self) -> &'static str {
+        match self {
+            LogLevel::Debug => "DEBUG",
+            LogLevel::Info => "INFO",
+            LogLevel::Warn => "WARN",
+            LogLevel::Error => "ERROR",
+        }
+    }
+}
 
-/// 日志文件大小上限；超过则在下一次进程首次写入时重置，避免无限增长。
+/// 日志文件大小上限；写入前判断，超过则轮转为 `.1`。
 const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+
+/// `diagnostics_verbose="1"` 的进程内缓存；由应用启动 / 设置读取时刷新。
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+
+/// 常驻文件句柄与写入互斥。
+static SINK: OnceLock<Mutex<LogSink>> = OnceLock::new();
+
+struct LogSink {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl LogSink {
+    fn new(path: PathBuf) -> Self {
+        Self { path, file: None }
+    }
+
+    /// 写入一行（含长度前判断的轮转）；失败静默忽略。
+    fn append(&mut self, line: &str, max_bytes: u64) {
+        let incoming = line.len() as u64;
+        let current = self
+            .file
+            .as_ref()
+            .and_then(|file| file.metadata().ok())
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        if current > 0 && current.saturating_add(incoming) > max_bytes {
+            self.rotate();
+        }
+        if self.file.is_none() {
+            self.file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+                .ok();
+        }
+        if let Some(file) = self.file.as_mut() {
+            if file.write_all(line.as_bytes()).is_err() {
+                self.file = None;
+            } else {
+                let _ = file.flush();
+            }
+        }
+    }
+
+    /// 轮转：关闭当前句柄 → `path` 重命名为 `path.1` → 下次写入重新创建。
+    fn rotate(&mut self) {
+        self.file = None;
+        let rotated = rotated_path(&self.path);
+        let _ = std::fs::remove_file(&rotated);
+        let _ = std::fs::rename(&self.path, &rotated);
+    }
+}
+
+fn sink() -> &'static Mutex<LogSink> {
+    SINK.get_or_init(|| Mutex::new(LogSink::new(log_path())))
+}
+
+fn rotated_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".1");
+    PathBuf::from(name)
+}
 
 /// 诊断日志的绝对路径：系统临时目录下的 `vibeacross-opencode.log`。
 pub fn log_path() -> PathBuf {
     std::env::temp_dir().join("vibeacross-opencode.log")
 }
 
-/// 追加一行带时间戳的日志；任何写入错误都被静默忽略。
-pub fn log(message: &str) {
-    let _guard = WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    INIT.call_once(|| {
-        if std::fs::metadata(log_path())
-            .map(|meta| meta.len() > MAX_LOG_BYTES)
-            .unwrap_or(false)
-        {
-            let _ = std::fs::remove_file(log_path());
-        }
-    });
-    let line = format!("[{}] {}\n", timestamp(), message);
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_path())
-    {
-        let _ = file.write_all(line.as_bytes());
+/// 是否写入该级别：默认仅 warn / error；verbose 开启时全部写入。
+pub(crate) fn should_write(level: LogLevel, verbose: bool) -> bool {
+    match level {
+        LogLevel::Warn | LogLevel::Error => true,
+        LogLevel::Debug | LogLevel::Info => verbose,
     }
 }
 
-/// 把响应正文压缩为单行并限长，避免超长 / 多行内容撑爆日志。
+/// 刷新 verbose 开关（由应用启动与设置读取路径调用）。
+pub fn set_verbose(enabled: bool) {
+    VERBOSE.store(enabled, Ordering::Relaxed);
+}
+
+/// 当前是否开启 verbose（info / debug 日志）。
+pub fn is_verbose() -> bool {
+    VERBOSE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn format_line(level: LogLevel, module: &str, message: &str) -> String {
+    format!(
+        "[{}] [{:<5}] [{}] {}\n",
+        timestamp(),
+        level.label(),
+        module,
+        message
+    )
+}
+
+fn write(level: LogLevel, module: &str, message: &str) {
+    if !should_write(level, is_verbose()) {
+        return;
+    }
+    let line = format_line(level, module, message);
+    let mut guard = sink()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.append(&line, MAX_LOG_BYTES);
+}
+
+pub fn debug(module: &str, message: &str) {
+    write(LogLevel::Debug, module, message);
+}
+
+pub fn info(module: &str, message: &str) {
+    write(LogLevel::Info, module, message);
+}
+
+pub fn warn(module: &str, message: &str) {
+    write(LogLevel::Warn, module, message);
+}
+
+pub fn error(module: &str, message: &str) {
+    write(LogLevel::Error, module, message);
+}
+
+/// 兼容旧调用：等价于 `info("native", message)`（默认 verbose 关闭时不落盘）。
+pub fn log(message: &str) {
+    info("native", message);
+}
+
+fn command_ok_line(name: &str, elapsed_ms: u128) -> String {
+    format!("cmd={name} elapsed_ms={elapsed_ms} ok")
+}
+
+fn command_err_line(name: &str, elapsed_ms: u128, code: &str, kind: ErrorKind) -> String {
+    format!(
+        "cmd={name} elapsed_ms={elapsed_ms} err={code} kind={}",
+        kind.as_str()
+    )
+}
+
+fn command_error_level(kind: ErrorKind) -> LogLevel {
+    match kind {
+        ErrorKind::Internal | ErrorKind::External => LogLevel::Error,
+        _ => LogLevel::Warn,
+    }
+}
+
+/// 记录一条命令执行结果（成功 / 失败 / 超时口径见日志行）。
+///
+/// - 成功：`cmd=<name> elapsed_ms=<n> ok`（info，默认不落盘，verbose 时记录）；
+/// - 失败：`cmd=<name> elapsed_ms=<n> err=<code> kind=<kind>`（warn/error，默认落盘；
+///   超时由 `kind=timeout` 标识，内部 / 外部错误用 error 级别，其余用 warn）。
+/// 不记录任何命令参数。
+pub fn log_command<T>(name: &str, elapsed: Duration, result: &Result<T, AppError>) {
+    let elapsed_ms = elapsed.as_millis();
+    match result {
+        Ok(_) => info("command", &command_ok_line(name, elapsed_ms)),
+        Err(err) => {
+            let line = command_err_line(name, elapsed_ms, &err.code, err.kind);
+            match command_error_level(err.kind) {
+                LogLevel::Error => error("command", &line),
+                _ => warn("command", &line),
+            }
+        }
+    }
+}
+
+/// 记录一条无 `Result` 返回值的命令（如即时查询），语义同成功口径。
+pub fn log_command_ok(name: &str, elapsed: Duration) {
+    info("command", &command_ok_line(name, elapsed.as_millis()));
+}
+
+/// 路径脱敏：用户主目录前缀替换为 `~`，Windows / Unix 的 `Users/<name>` 段替换为 `<user>`。
+pub fn redact_path(raw: &str) -> String {
+    let mut out = raw.to_string();
+    for key in ["USERPROFILE", "HOME"] {
+        if let Ok(home) = std::env::var(key) {
+            let home = home.trim();
+            if !home.is_empty() {
+                if let Some(index) = find_ignore_ascii_case(&out, home) {
+                    out.replace_range(index..index + home.len(), "~");
+                }
+            }
+        }
+    }
+    redact_users_segment(&out)
+}
+
+fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    let hay = haystack.as_bytes();
+    let lower_needle: Vec<u8> = needle.as_bytes().iter().map(u8::to_ascii_lowercase).collect();
+    for start in 0..=hay.len() - lower_needle.len() {
+        if hay[start..start + lower_needle.len()]
+            .iter()
+            .map(u8::to_ascii_lowercase)
+            .eq(lower_needle.iter().copied())
+        {
+            // 仅按 ASCII 字节边界匹配；路径通常为 ASCII 片段，需保证不切入多字节字符。
+            if haystack.is_char_boundary(start)
+                && haystack.is_char_boundary(start + lower_needle.len())
+            {
+                return Some(start);
+            }
+        }
+    }
+    None
+}
+
+fn redact_users_segment(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let next = ["\\users\\", "/users/"]
+            .iter()
+            .filter_map(|marker| lower.find(marker).map(|index| (index, marker.len())))
+            .min_by_key(|(index, _)| *index);
+        let Some((index, marker_len)) = next else {
+            out.push_str(rest);
+            break;
+        };
+        let after_marker = index + marker_len;
+        out.push_str(&rest[..after_marker]);
+        let tail = &rest[after_marker..];
+        let segment_end = tail.find(['\\', '/']).unwrap_or(tail.len());
+        if segment_end == 0 {
+            out.push_str(tail);
+            break;
+        }
+        out.push_str("<user>");
+        rest = &tail[segment_end..];
+    }
+    out
+}
+
+/// 把响应正文压缩为单行并限长（仅用于错误提示，不用于诊断日志）。
 pub fn summary(body: &str, limit: usize) -> String {
     let flattened = body
         .chars()
@@ -154,20 +378,32 @@ fn read_tail_from(path: &Path, limit: usize) -> LogContent {
     }
 }
 
-/// 清空诊断日志；文件不存在时视为已清空（幂等）。
+/// 清空诊断日志（含轮转文件）；文件不存在时视为已清空（幂等）。
 pub fn clear() -> Result<(), AppError> {
-    clear_at(&log_path())
+    let mut guard = sink()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // 先释放常驻句柄，避免 Windows 下占用导致无法删除。
+    guard.file = None;
+    let path = guard.path.clone();
+    drop(guard);
+    clear_at(&path)
 }
 
 fn clear_at(path: &Path) -> Result<(), AppError> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(AppError::new(
-            "DIAGNOSTICS_CLEAR_FAILED",
-            format!("清空诊断日志失败：{error}"),
-        )),
+    for target in [path.to_path_buf(), rotated_path(path)] {
+        match std::fs::remove_file(&target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(AppError::new(
+                    "DIAGNOSTICS_CLEAR_FAILED",
+                    format!("清空诊断日志失败：{error}"),
+                ))
+            }
+        }
     }
+    Ok(())
 }
 
 /// 建议的导出文件名（可识别 + `.log` 扩展名）。
@@ -266,8 +502,74 @@ mod tests {
     }
 
     #[test]
+    fn level_filter_defaults_to_warn_and_error_only() {
+        assert!(!should_write(LogLevel::Debug, false));
+        assert!(!should_write(LogLevel::Info, false));
+        assert!(should_write(LogLevel::Warn, false));
+        assert!(should_write(LogLevel::Error, false));
+        for level in [LogLevel::Debug, LogLevel::Info, LogLevel::Warn, LogLevel::Error] {
+            assert!(should_write(level, true), "verbose 开启后应全部写入");
+        }
+    }
+
+    #[test]
+    fn command_lines_follow_agreed_format_and_levels() {
+        assert_eq!(command_ok_line("list_projects", 12), "cmd=list_projects elapsed_ms=12 ok");
+        assert_eq!(
+            command_err_line("launch_project", 34, "NATIVE_TIMEOUT", ErrorKind::Timeout),
+            "cmd=launch_project elapsed_ms=34 err=NATIVE_TIMEOUT kind=timeout"
+        );
+        assert_eq!(command_error_level(ErrorKind::Timeout), LogLevel::Warn);
+        assert_eq!(command_error_level(ErrorKind::External), LogLevel::Error);
+        assert_eq!(command_error_level(ErrorKind::Internal), LogLevel::Error);
+        assert_eq!(command_error_level(ErrorKind::Validation), LogLevel::Warn);
+    }
+
+    #[test]
+    fn appended_lines_rotate_before_exceeding_limit() {
+        let dir = std::env::temp_dir().join(format!(
+            "vibeacross-diag-rotate-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vibeacross-opencode.log");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(rotated_path(&path));
+
+        let mut sink = LogSink::new(path.clone());
+        let line = format!("{}\n", "x".repeat(59));
+        for _ in 0..6 {
+            sink.append(&line, 200);
+        }
+        assert!(path.is_file());
+        assert!(rotated_path(&path).is_file(), "超过上限应在写入前轮转为 .1");
+        assert!(std::fs::metadata(&path).unwrap().len() < 200);
+        let rotated = std::fs::metadata(rotated_path(&path)).unwrap();
+        assert!(rotated.len() >= 120 && rotated.len() <= 200);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redacts_user_names_in_paths() {
+        assert_eq!(
+            redact_path(r"C:/Users/ZZZ/AppData/Local/Temp/proj"),
+            r"C:/Users/<user>/AppData/Local/Temp/proj"
+        );
+        assert_eq!(
+            redact_path("/Users/alice/works/proj"),
+            "/Users/<user>/works/proj"
+        );
+        assert_eq!(
+            redact_path("c:/users/Bob/file.txt"),
+            "c:/users/<user>/file.txt"
+        );
+    }
+
+    #[test]
     fn export_copies_log_and_honours_overwrite() {
-        log("export-test-marker-12345");
+        warn("test", "export-test-marker-12345");
         let dir = std::env::temp_dir().join(format!(
             "vibeacross-diag-test-{}-{:?}",
             std::process::id(),

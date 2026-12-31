@@ -61,10 +61,10 @@ fn with_server<T>(
     timeout: Duration,
     run: impl FnOnce(u16, Option<&str>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    diagnostics::log(&format!(
-        "===== 新会话操作开始（VibeAcross {}）=====",
-        env!("CARGO_PKG_VERSION")
-    ));
+    diagnostics::info(
+        "opencode",
+        &format!("===== 新会话操作开始（VibeAcross {}）=====", env!("CARGO_PKG_VERSION")),
+    );
     let mut serve = server::start_with_timeout(&ctx.executable, &ctx.working_dir, timeout)?;
     // OpenCode v2 的 `/api/*` 需要 HTTP Basic 认证；经典版本忽略该头。
     let authorization = serve
@@ -163,21 +163,19 @@ fn discover_routes_from_doc(
         timeout,
     )?;
     if !(200..300).contains(&response.status) {
-        diagnostics::log(&format!(
-            "读取文档：GET /doc -> HTTP {}；body={}",
-            response.status,
-            diagnostics::summary(&response.body, 200)
-        ));
+        diagnostics::warn(
+            "opencode",
+            &format!("读取文档：GET /doc -> HTTP {}", response.status),
+        );
         return Err(AppError::new(
             "NATIVE_API_DISCOVERY",
             format!("读取 OpenCode 接口文档失败（HTTP {}）。", response.status),
         ));
     }
-    diagnostics::log(&format!(
-        "读取文档：GET /doc -> HTTP {}；body={}",
-        response.status,
-        diagnostics::summary(&response.body, 600)
-    ));
+    diagnostics::info(
+        "opencode",
+        &format!("读取文档：GET /doc -> HTTP {}", response.status),
+    );
     let doc: Value = serde_json::from_str(&response.body).map_err(|error| {
         AppError::new(
             "NATIVE_API_DISCOVERY",
@@ -256,10 +254,10 @@ fn detect_v2_server(port: u16, authorization: Option<&str>, timeout: Duration) -
     ) {
         Ok(response) => response,
         Err(error) => {
-            diagnostics::log(&format!(
-                "探测 v2：GET /api/info 请求失败 -> [{}] {}",
-                error.code, error.message
-            ));
+            diagnostics::warn(
+                "opencode",
+                &format!("探测 v2：GET /api/info 请求失败 -> [{}]", error.code),
+            );
             return V2Probe::No;
         }
     };
@@ -271,12 +269,13 @@ fn detect_v2_server(port: u16, authorization: Option<&str>, timeout: Duration) -
                 .and_then(Value::as_str)
                 .map(str::to_string)
         });
-    diagnostics::log(&format!(
-        "探测 v2：GET /api/info -> HTTP {}；version={:?}；body={}",
-        response.status,
-        version,
-        diagnostics::summary(&response.body, 300)
-    ));
+    diagnostics::info(
+        "opencode",
+        &format!(
+            "探测 v2：GET /api/info -> HTTP {}；version={:?}",
+            response.status, version
+        ),
+    );
     if (200..300).contains(&response.status) && version.is_some() {
         V2Probe::Yes
     } else if response.status == 401 || response.status == 403 {
@@ -303,11 +302,12 @@ fn resolve_routes(
 ) -> Result<SessionRoutes, AppError> {
     match detect_v2_server(port, authorization, timeout) {
         V2Probe::Yes => {
-            diagnostics::log("接口判定：命中 /api/info，使用 v2 接口（/api/session）");
+            diagnostics::info("opencode", "接口判定：命中 /api/info，使用 v2 接口（/api/session）");
             return Ok(SessionRoutes::v2());
         }
         V2Probe::Unauthorized => {
-            diagnostics::log(
+            diagnostics::warn(
+                "opencode",
                 "接口判定：/api/info 要求认证（HTTP 401/403）-> NATIVE_AUTH_FAILED",
             );
             return Err(AppError::new(
@@ -319,11 +319,12 @@ fn resolve_routes(
     }
     match discover_routes_from_doc(port, authorization, timeout) {
         Ok(Some(routes)) => {
-            diagnostics::log(&format!("接口判定：依据 /doc 使用 {}", routes.label()));
+            diagnostics::info("opencode", &format!("接口判定：依据 /doc 使用 {}", routes.label()));
             Ok(routes)
         }
         Ok(None) => {
-            diagnostics::log(
+            diagnostics::warn(
+                "opencode",
                 "接口判定：/doc 可用但未提供会话创建接口 -> NATIVE_API_UNSUPPORTED",
             );
             Err(AppError::new(
@@ -332,10 +333,10 @@ fn resolve_routes(
             ))
         }
         Err(error) => {
-            diagnostics::log(&format!(
-                "接口判定：/doc 不可用（[{}] {}），回退经典接口（/session）",
-                error.code, error.message
-            ));
+            diagnostics::info(
+                "opencode",
+                &format!("接口判定：/doc 不可用（[{}]），回退经典接口（/session）", error.code),
+            );
             Ok(SessionRoutes::classic())
         }
     }
@@ -381,10 +382,15 @@ fn create_at_timed(
 
     let (path, body) = create_request(routes, working_dir, title);
 
-    diagnostics::log(&format!(
-        "创建会话：目录={working_dir}；{label}；POST {path}；body={body}",
-        label = routes.label()
-    ));
+    diagnostics::info(
+        "opencode",
+        &format!(
+            "创建会话：目录={}；{}；POST {}",
+            diagnostics::redact_path(working_dir),
+            routes.label(),
+            path.split('?').next().unwrap_or(&path)
+        ),
+    );
     let response = http::request_with_timeout(
         "127.0.0.1",
         port,
@@ -394,11 +400,10 @@ fn create_at_timed(
         authorization,
         timeout,
     )?;
-    diagnostics::log(&format!(
-        "创建会话响应：HTTP {}；body={}",
-        response.status,
-        diagnostics::summary(&response.body, 500)
-    ));
+    diagnostics::info(
+        "opencode",
+        &format!("创建会话响应：HTTP {}", response.status),
+    );
     if !(200..300).contains(&response.status) {
         return Err(http_failure(
             "NATIVE_CREATE_FAILED",
@@ -720,6 +725,14 @@ fn http_failure(
     path: &str,
     response: &http::HttpResponse,
 ) -> AppError {
+    diagnostics::warn(
+        "opencode",
+        &format!(
+            "HTTP 请求失败：{method} {} -> HTTP {}（{action}）",
+            path.split('?').next().unwrap_or(path),
+            response.status
+        ),
+    );
     let mut message = format!("{action}失败（HTTP {}，请求 {method} {path}）。", response.status);
     if let Some(allow) = response.header("Allow") {
         message.push_str(&format!("服务允许的方法：{allow}。"));

@@ -40,27 +40,39 @@ pub fn now_iso() -> String {
 /// 最小通信示例：接收前端传入的名称并返回问候语。
 #[tauri::command]
 fn greet(name: &str) -> String {
-    format!("你好，{name}！VibeAcross 的 Rust 后端已就绪。")
+    let started = std::time::Instant::now();
+    let result = format!("你好，{name}！VibeAcross 的 Rust 后端已就绪。");
+    native::diagnostics::log_command_ok("greet", started.elapsed());
+    result
 }
 
 /// 返回应用名称、版本与所在平台，供前端展示。
 #[tauri::command]
 fn app_info() -> AppInfo {
-    AppInfo {
+    let started = std::time::Instant::now();
+    let result = AppInfo {
         name: env!("CARGO_PKG_NAME").to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
-    }
+    };
+    native::diagnostics::log_command_ok("app_info", started.elapsed());
+    result
 }
 
 /// 使用系统默认程序打开一个 http/https 链接（协议由后端校验；在阻塞线程池执行）。
 #[tauri::command]
 async fn open_external_url(url: String) -> Result<(), error::AppError> {
-    tauri::async_runtime::spawn_blocking(move || shell::open_url(&url))
-        .await
-        .map_err(|error| {
-            error::AppError::new("TASK_JOIN_FAILED", format!("后台任务执行失败：{error}"))
-        })?
+    let started = std::time::Instant::now();
+    let result: Result<(), error::AppError> = async move {
+        tauri::async_runtime::spawn_blocking(move || shell::open_url(&url))
+            .await
+            .map_err(|error| {
+                error::AppError::new("TASK_JOIN_FAILED", format!("后台任务执行失败：{error}"))
+            })?
+    }
+    .await;
+    native::diagnostics::log_command("open_external_url", started.elapsed(), &result);
+    result
 }
 
 /// 初始化数据库：数据目录位于系统应用数据目录下，绝不写入源码或安装目录。
@@ -83,6 +95,9 @@ pub fn run() {
             {
                 let conn = database.conn()?;
                 tools::service::sanitize_default(&conn)?;
+                // 读取 `diagnostics_verbose` KV 初始化诊断日志级别（默认仅 warn/error）。
+                let verbose = settings::diagnostics_verbose_enabled(&conn).unwrap_or(false);
+                native::diagnostics::set_verbose(verbose);
             }
             app.manage(database);
             // 受控启动所需的进程启动器与重复启动防抖状态。

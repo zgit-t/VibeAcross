@@ -28,10 +28,29 @@ export function openExternalUrl(url: string): Promise<void> {
   return invoke<void>("open_external_url", { url });
 }
 
+/** 后端错误类别（与 Rust 端 `ErrorKind` 序列化一致）。 */
+export type BackendErrorKind =
+  | "validation"
+  | "conflict"
+  | "notFound"
+  | "timeout"
+  | "external"
+  | "unavailable"
+  | "internal"
+  | "partial";
+
 /** 后端命令返回的结构化错误。 */
 export interface BackendError {
   code: string;
   message: string;
+  /** 错误类别；用于后续按类别分支（当前仅透传，不改变展示）。 */
+  kind?: BackendErrorKind;
+  /** 是否值得重试；用于后续按类别分支（当前仅透传，不改变展示）。 */
+  retryable?: boolean;
+  /** 诊断细节（如底层数据库错误原文）；默认不展示给用户。 */
+  detail?: string;
+  /** 结构化补充信息（如冲突资源类型与 id）。 */
+  details?: unknown;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -13,6 +13,14 @@ const KEY_AUTO_UPDATE: &str = "auto_update";
 /// 最近一次「全量」工具检测时间；从未全量检测时为缺失。
 pub const KEY_TOOLS_LAST_DETECTION: &str = "tools_last_detection_at";
 
+/// 诊断日志 verbose 开关（KV 值 `"1"` 开启 info/debug 日志；默认关闭）。
+pub const KEY_DIAGNOSTICS_VERBOSE: &str = "diagnostics_verbose";
+
+/// 读取诊断日志 verbose 开关（缺失或非 `"1"` 视为关闭）。
+pub fn diagnostics_verbose_enabled(conn: &Connection) -> Result<bool, AppError> {
+    Ok(read_setting(conn, KEY_DIAGNOSTICS_VERBOSE)?.as_deref() == Some("1"))
+}
+
 const VALID_THEMES: &[&str] = &["light", "dark", "system"];
 
 /// 规范化界面语言：统一为 `zh-CN` / `en-US`，其余值视为非法。
@@ -80,6 +88,8 @@ fn write_flag_explicit(conn: &Connection, key: &str, value: bool) -> Result<(), 
 
 /// 读取应用设置；缺失项返回 `None` / 安全默认值，由前端决定展示。
 pub fn get_settings(conn: &Connection) -> Result<AppSettings, AppError> {
+    // 刷新诊断日志 verbose 开关的进程内缓存（KV 变更后经设置读取即生效）。
+    crate::native::diagnostics::set_verbose(diagnostics_verbose_enabled(conn)?);
     Ok(AppSettings {
         default_project_folder: read_setting(conn, KEY_DEFAULT_FOLDER)?,
         theme: read_setting(conn, KEY_THEME)?,

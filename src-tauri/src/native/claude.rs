@@ -74,10 +74,13 @@ pub fn list(ctx: &ToolContext) -> Result<Vec<NativeSessionInfo>, AppError> {
             continue;
         }
         // 编码目录未命中：编码有损 / 目录命名可能不一致，回退全目录扫描并记日志。
-        diagnostics::log(&format!(
-            "Claude 历史枚举：编码目录未命中（encoding={encoded}），回退全目录扫描：{}",
-            projects_dir.display()
-        ));
+        diagnostics::info(
+            "claude",
+            &format!(
+                "历史枚举：编码目录未命中（encoding={encoded}），回退全目录扫描：{}",
+                diagnostics::redact_path(&projects_dir.to_string_lossy())
+            ),
+        );
         items.append(&mut list_projects_dir(&projects_dir, &ctx.working_dir)?);
     }
     if !existing_root {

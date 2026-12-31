@@ -45,7 +45,7 @@ pub struct ServeHandle {
 impl ServeHandle {
     /// 可靠终止服务及其子进程树。
     pub fn terminate(&mut self) {
-        diagnostics::log(&format!("终止服务：pid={}", self.pid));
+        diagnostics::info("server", &format!("终止服务：pid={}", self.pid));
         proc::terminate_tree(self.pid);
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -118,11 +118,14 @@ pub fn start_with_timeout(
         port,
         password: Some(password.clone()),
     };
-    diagnostics::log(&format!(
-        "启动服务：exe={}；cwd={}；端口={port}；pid={pid}",
-        executable.display(),
-        working_dir.display()
-    ));
+    diagnostics::info(
+        "server",
+        &format!(
+            "启动服务：exe={}；cwd={}；端口={port}；pid={pid}",
+            diagnostics::redact_path(&executable.to_string_lossy()),
+            diagnostics::redact_path(&working_dir.to_string_lossy())
+        ),
+    );
 
     // 就绪探测携带口令：经典版本会忽略该头，启用认证的版本则需要它。
     let authorization = http::basic_authorization("opencode", &password);
@@ -131,7 +134,7 @@ pub fn start_with_timeout(
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            diagnostics::log(&format!("服务启动超时（GET /global/health 未返回 200）；port={port}"));
+            diagnostics::error("server", &format!("服务启动超时（GET /global/health 未返回 200）；port={port}"));
             handle.terminate();
             return Err(AppError::new(
                 "NATIVE_SERVER_TIMEOUT",
@@ -149,12 +152,12 @@ pub fn start_with_timeout(
             probe_timeout,
         ) {
             if response.status == 200 {
-                diagnostics::log(&format!("服务就绪：GET /global/health -> HTTP 200；port={port}"));
+                diagnostics::info("server", &format!("服务就绪：GET /global/health -> HTTP 200；port={port}"));
                 break;
             }
         }
         if Instant::now() >= deadline {
-            diagnostics::log(&format!("服务启动超时（GET /global/health 未返回 200）；port={port}"));
+            diagnostics::error("server", &format!("服务启动超时（GET /global/health 未返回 200）；port={port}"));
             handle.terminate();
             return Err(AppError::new(
                 "NATIVE_SERVER_TIMEOUT",
@@ -175,9 +178,9 @@ pub fn start_with_timeout(
     handle.password = Some(effective_password(&password, &captured));
     match &handle.password {
         Some(actual) if actual != &password => {
-            diagnostics::log("服务口令来源：服务输出（server password）");
+            diagnostics::info("server", "服务口令来源：服务输出（server password）");
         }
-        _ => diagnostics::log("服务口令来源：环境变量（OPENCODE_SERVER_PASSWORD）"),
+        _ => diagnostics::info("server", "服务口令来源：环境变量（OPENCODE_SERVER_PASSWORD）"),
     }
     Ok(handle)
 }
