@@ -87,7 +87,7 @@ fn add_tool_as(
         },
     )
     .unwrap();
-    tools::tool_state(conn, detector)
+    tools::tool_state(conn)
         .unwrap()
         .entries
         .iter()

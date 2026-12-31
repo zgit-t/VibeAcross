@@ -86,7 +86,7 @@ fn tool_input(tool_id: &str, path: &str) -> ToolConfigInput {
 fn add_tool(conn: &rusqlite::Connection, detector: &dyn Detector, input: ToolConfigInput) -> String {
     let tool_id = input.tool_id.clone();
     tools::add_tool(conn, detector, input).unwrap();
-    tools::tool_state(conn, detector)
+    tools::tool_state(conn)
         .unwrap()
         .entries
         .iter()

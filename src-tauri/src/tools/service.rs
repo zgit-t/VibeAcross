@@ -336,9 +336,10 @@ pub fn sanitize_default(conn: &Connection) -> Result<(), AppError> {
 }
 
 /// 组装完整工具状态：持久化记录 + 内置占位条目。
-pub fn tool_state(conn: &Connection, _detector: &dyn Detector) -> Result<ToolState, AppError> {
-    sanitize_default(conn)?;
-
+/// 组装完整工具状态（纯读：不清理默认、不触发检测、不写库）。
+///
+/// 调用方若刚完成可能使默认工具失效的写操作，应先显式调用 [`sanitize_default`]。
+pub fn tool_state(conn: &Connection) -> Result<ToolState, AppError> {
     let installs = load_installs(conn)?;
     let last_detection_at = read_setting(conn, KEY_TOOLS_LAST_DETECTION)?;
 
@@ -750,6 +751,7 @@ pub fn update_tool(
         other => other.into(),
     })?;
 
+    sanitize_default(conn)?;
     Ok(())
 }
 
@@ -758,6 +760,7 @@ pub fn remove_tool(conn: &Connection, id: &str) -> Result<(), AppError> {
     if affected == 0 {
         return Err(AppError::new("TOOL_NOT_FOUND", "未找到该工具配置。"));
     }
+    sanitize_default(conn)?;
     Ok(())
 }
 
@@ -792,6 +795,7 @@ pub fn set_default_tool(conn: &Connection, id: Option<&str>) -> Result<(), AppEr
     }
 
     transaction.commit()?;
+    sanitize_default(conn)?;
     Ok(())
 }
 
@@ -1043,7 +1047,8 @@ pub fn detect_tools(
         }
     }
 
-    tool_state(conn, detector)
+    sanitize_default(conn)?;
+    tool_state(conn)
 }
 
 /// 仅对一条已保存的配置重新校验其可执行文件 / 命令，不触发全量自动检测。
@@ -1069,7 +1074,8 @@ pub fn revalidate_tool(
 
     let definition = catalog::find(&row.tool_id);
     revalidate_row(conn, detector, &row, definition)?;
-    tool_state(conn, detector)
+    sanitize_default(conn)?;
+    tool_state(conn)
 }
 
 /// 解析命令名（用于前端预览）到实际可执行文件路径。

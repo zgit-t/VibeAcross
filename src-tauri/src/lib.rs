@@ -18,6 +18,7 @@ pub mod sessions;
 pub mod settings;
 pub mod shared_context;
 pub mod shell;
+pub mod snapshot;
 pub mod tasks;
 pub mod tools;
 pub mod workspace;
@@ -73,6 +74,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let database = init_database(app.handle())?;
+            // B3：启动时统一清理一次失效的默认工具标记（读路径不再写库）。
+            {
+                let conn = database.conn()?;
+                tools::service::sanitize_default(&conn)?;
+            }
             app.manage(database);
             // 受控启动所需的进程启动器与重复启动防抖状态。
             app.manage(launch::SystemLauncher::new());
@@ -83,6 +89,7 @@ pub fn run() {
             greet,
             app_info,
             open_external_url,
+            commands::get_workspace_snapshot,
             commands::list_projects,
             commands::get_project,
             commands::create_project,

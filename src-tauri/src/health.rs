@@ -108,7 +108,7 @@ pub fn project_health(
         }
     }
 
-    let state = tools::tool_state(conn, detector)?;
+    let state = tools::tool_state(conn)?;
     let tool_status = match project.default_tool_id.as_deref() {
         None => ToolHealthStatus::NotConfigured,
         Some(id) => match state.entries.iter().find(|entry| entry.id == id) {

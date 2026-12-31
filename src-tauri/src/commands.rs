@@ -25,6 +25,17 @@ use std::path::Path;
 use tauri::{Manager, State};
 
 #[tauri::command]
+pub fn get_workspace_snapshot(
+    window: tauri::WebviewWindow,
+    db: State<Database>,
+) -> Result<crate::snapshot::WorkspaceSnapshot, AppError> {
+    // N1：窗口参数由 Tauri 注入；来源策略在 N2（Stage 5）接入统一校验器。
+    let _ = window.label();
+    let conn = db.conn()?;
+    crate::snapshot::get_snapshot(&conn)
+}
+
+#[tauri::command]
 pub fn list_projects(db: State<Database>, sort: Option<String>) -> Result<Vec<Project>, AppError> {
     let conn = db.conn()?;
     projects::list_projects(&conn, sort.as_deref().unwrap_or("recent"))
@@ -291,7 +302,7 @@ pub fn export_diagnostics(
 #[tauri::command]
 pub fn list_tools(db: State<Database>) -> Result<ToolState, AppError> {
     let conn = db.conn()?;
-    tools::tool_state(&conn, &SystemDetector::new())
+    tools::tool_state(&conn)
 }
 
 #[tauri::command]
@@ -312,7 +323,7 @@ pub fn add_tool(db: State<Database>, input: ToolConfigInput) -> Result<ToolState
     let conn = db.conn()?;
     let detector = SystemDetector::new();
     tools::add_tool(&conn, &detector, input)?;
-    tools::tool_state(&conn, &detector)
+    tools::tool_state(&conn)
 }
 
 #[tauri::command]
@@ -324,25 +335,23 @@ pub fn update_tool(
     let conn = db.conn()?;
     let detector = SystemDetector::new();
     tools::update_tool(&conn, &detector, &id, input)?;
-    tools::tool_state(&conn, &detector)
+    tools::tool_state(&conn)
 }
 
 #[tauri::command]
 pub fn remove_tool(db: State<Database>, id: String) -> Result<ToolState, AppError> {
     let conn = db.conn()?;
-    let detector = SystemDetector::new();
     tools::remove_tool(&conn, &id)?;
     // 清除指向已移除工具的项目关联，避免留下悬空引用。
     launch::clear_tool_references(&conn, &id)?;
-    tools::tool_state(&conn, &detector)
+    tools::tool_state(&conn)
 }
 
 #[tauri::command]
 pub fn set_default_tool(db: State<Database>, id: Option<String>) -> Result<ToolState, AppError> {
     let conn = db.conn()?;
-    let detector = SystemDetector::new();
     tools::set_default_tool(&conn, id.as_deref())?;
-    tools::tool_state(&conn, &detector)
+    tools::tool_state(&conn)
 }
 
 #[tauri::command]

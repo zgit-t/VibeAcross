@@ -133,7 +133,7 @@ fn add_tool(
 ) -> String {
     let tool_id = input.tool_id.clone();
     tools::add_tool(conn, detector, input).unwrap();
-    tools::tool_state(conn, detector)
+    tools::tool_state(conn)
         .unwrap()
         .entries
         .iter()
@@ -616,7 +616,7 @@ fn restore_capability_is_reported_per_tool() {
     let conn = db.conn().unwrap();
 
     // 未安装的内置工具：不可恢复，会话恢复不支持。
-    let state = tools::tool_state(&conn, &StubDetector::new()).unwrap();
+    let state = tools::tool_state(&conn).unwrap();
     let trae = state.entries.iter().find(|e| e.tool_id == "trae").unwrap();
     assert_eq!(trae.restore.level, RestoreLevel::None);
     assert_eq!(trae.restore.session, SessionResumeSupport::Unsupported);
@@ -633,7 +633,7 @@ fn restore_capability_is_reported_per_tool() {
     let claude_id = add_tool(&conn, &detector, tool_input("claude-code", &claude_exe));
     let wb_id = add_tool(&conn, &detector, tool_input("workbuddy", &wb_exe));
 
-    let state = tools::tool_state(&conn, &detector).unwrap();
+    let state = tools::tool_state(&conn).unwrap();
     let by_id = |id: &str| state.entries.iter().find(|e| e.id == id).unwrap();
 
     let cursor = by_id(&cursor_id);

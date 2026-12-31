@@ -164,13 +164,13 @@ fn normalize_id(raw: &Option<String>) -> Option<String> {
 /// 校验工具引用：必须指向一个已登记（或内置占位）的工具条目。
 fn ensure_tool(
     conn: &Connection,
-    detector: &dyn Detector,
+    _detector: &dyn Detector,
     tool_id: &Option<String>,
 ) -> Result<(), AppError> {
     let Some(id) = tool_id.as_deref() else {
         return Ok(());
     };
-    let state = tools::tool_state(conn, detector)?;
+    let state = tools::tool_state(conn)?;
     if state.entries.iter().any(|entry| entry.id == id) {
         Ok(())
     } else {

@@ -250,7 +250,7 @@ fn add_tool(conn: &rusqlite::Connection, detector: &dyn Detector, tool_id: &str,
         },
     )
     .unwrap();
-    tools::tool_state(conn, detector)
+    tools::tool_state(conn)
         .unwrap()
         .entries
         .iter()

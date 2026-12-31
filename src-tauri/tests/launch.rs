@@ -145,7 +145,7 @@ fn add_tool(
     let name = input.name.clone();
     let tool_id = input.tool_id.clone();
     tools::add_tool(conn, detector, input).unwrap();
-    let state = tools::tool_state(conn, detector).unwrap();
+    let state = tools::tool_state(conn).unwrap();
     state
         .entries
         .iter()
@@ -776,7 +776,7 @@ fn launch_state_reports_support_per_status() {
     let conn = db.conn().unwrap();
 
     // 未检测到的内置工具：不可用。
-    let state = tools::tool_state(&conn, &StubDetector::new()).unwrap();
+    let state = tools::tool_state(&conn).unwrap();
     let trae = state.entries.iter().find(|entry| entry.tool_id == "trae").unwrap();
     assert_eq!(trae.status, ToolStatus::NotDetected);
     assert_eq!(trae.launch.support, LaunchSupport::Unavailable);
@@ -785,7 +785,7 @@ fn launch_state_reports_support_per_status() {
     let exe = stub_exe(workspace.path(), "Cursor.exe");
     let detector = StubDetector::new().with_file(&exe);
     let tool_id = add_tool(&conn, &detector, tool_input("cursor", &exe));
-    let state = tools::tool_state(&conn, &detector).unwrap();
+    let state = tools::tool_state(&conn).unwrap();
     let cursor = state.entries.iter().find(|entry| entry.id == tool_id).unwrap();
     assert_eq!(cursor.launch.support, LaunchSupport::Supported);
     assert_eq!(cursor.launch.method, Some(LaunchMethod::FolderArgument));

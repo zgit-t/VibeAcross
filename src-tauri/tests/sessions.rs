@@ -90,7 +90,7 @@ fn add_tool(
 ) -> String {
     let tool_id = input.tool_id.clone();
     tools::add_tool(conn, detector, input).unwrap();
-    tools::tool_state(conn, detector)
+    tools::tool_state(conn)
         .unwrap()
         .entries
         .iter()

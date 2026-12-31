@@ -342,7 +342,7 @@ fn unsupported_capability(action: &str) -> AppError {
 /// 创建出无法追踪或指向错误位置的会话。
 pub fn tool_context(
     conn: &Connection,
-    detector: &dyn Detector,
+    _detector: &dyn Detector,
     tool_install_id: &str,
     working_dir: &Path,
 ) -> Result<ToolContext, AppError> {
@@ -359,7 +359,7 @@ pub fn tool_context(
         ));
     }
 
-    let state = tools::tool_state(conn, detector)?;
+    let state = tools::tool_state(conn)?;
     let entry = state
         .entries
         .iter()

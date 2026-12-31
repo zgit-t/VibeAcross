@@ -312,7 +312,7 @@ fn manual_path_is_revalidated_on_detection() {
         input("cursor", Some(r"C:\apps\Cursor\Cursor.exe"), None),
     )
     .unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     assert_eq!(find(&state, "cursor").status, ToolStatus::PathMissing);
 
     detector.add_file(r"C:\apps\Cursor\Cursor.exe");
@@ -333,7 +333,7 @@ fn revalidate_tool_rechecks_only_that_config_without_creating_duplicates() {
     )
     .unwrap();
 
-    let before = service::tool_state(&conn, &detector).unwrap();
+    let before = service::tool_state(&conn).unwrap();
     let entry = find(&before, "cursor");
     assert_eq!(entry.status, ToolStatus::PathMissing);
     let id = entry.id.clone();
@@ -411,16 +411,16 @@ fn default_tool_must_be_detected_and_is_singular() {
     )
     .unwrap();
 
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let trae_id = find(&state, "trae").id.clone();
     let cursor_id = find(&state, "cursor").id.clone();
 
     service::set_default_tool(&conn, Some(&trae_id)).unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     assert!(find(&state, "trae").is_default);
 
     service::set_default_tool(&conn, Some(&cursor_id)).unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     assert!(find(&state, "cursor").is_default);
     assert!(!find(&state, "trae").is_default);
 }
@@ -437,7 +437,7 @@ fn default_tool_is_cleared_when_path_disappears() {
         input("trae", Some(r"C:\apps\Trae\Trae.exe"), None),
     )
     .unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let trae_id = find(&state, "trae").id.clone();
     service::set_default_tool(&conn, Some(&trae_id)).unwrap();
 
@@ -461,7 +461,7 @@ fn set_default_rejects_unavailable_tool() {
         input("cursor", Some(r"C:\apps\Cursor\Cursor.exe"), None),
     )
     .unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let cursor_id = find(&state, "cursor").id.clone();
 
     let error = service::set_default_tool(&conn, Some(&cursor_id)).unwrap_err();
@@ -499,7 +499,7 @@ fn script_installation_is_launchable_via_command_interpreter() {
     let detector = FakeDetector::new().with_file(path);
 
     service::add_tool(&conn, &detector, input("opencode", Some(path), None)).unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let entry = find(&state, "opencode");
 
     assert_eq!(entry.status, ToolStatus::Detected);
@@ -516,7 +516,7 @@ fn unsafe_script_path_requires_configuration() {
     let detector = FakeDetector::new().with_file(path);
 
     service::add_tool(&conn, &detector, input("opencode", Some(path), None)).unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let entry = find(&state, "opencode");
 
     assert_eq!(entry.status, ToolStatus::Detected);
@@ -578,7 +578,7 @@ fn custom_tool_with_unresolved_command_is_unverified() {
     };
     service::add_tool(&conn, &detector, custom).unwrap();
 
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let entry = state
         .entries
         .iter()
@@ -638,7 +638,7 @@ fn manual_path_with_spaces_and_non_ascii_is_canonicalized() {
     };
     service::add_tool(&conn, &detector, custom).unwrap();
 
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let entry = state
         .entries
         .iter()
@@ -663,11 +663,11 @@ fn removed_tool_disappears_from_state() {
         input("cursor", Some(r"C:\apps\Cursor\Cursor.exe"), None),
     )
     .unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let cursor_id = find(&state, "cursor").id.clone();
 
     service::remove_tool(&conn, &cursor_id).unwrap();
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let cursor = find(&state, "cursor");
 
     assert_eq!(cursor.source, "builtin");
@@ -963,7 +963,7 @@ fn update_tool_changes_path_without_creating_duplicates() {
         input("opencode", Some(r"C:\tools\opencode-a.exe"), None),
     )
     .unwrap();
-    let id = find(&service::tool_state(&conn, &detector).unwrap(), "opencode")
+    let id = find(&service::tool_state(&conn).unwrap(), "opencode")
         .id
         .clone();
 
@@ -975,7 +975,7 @@ fn update_tool_changes_path_without_creating_duplicates() {
     )
     .unwrap();
 
-    let state = service::tool_state(&conn, &detector).unwrap();
+    let state = service::tool_state(&conn).unwrap();
     let entry = state
         .entries
         .iter()

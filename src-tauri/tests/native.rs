@@ -277,7 +277,7 @@ fn add_tool(
         },
     )
     .unwrap();
-    tools::tool_state(conn, detector)
+    tools::tool_state(conn)
         .unwrap()
         .entries
         .iter()
@@ -895,7 +895,7 @@ fn native_session_claim_is_scoped_by_tool_across_installations() {
     let p2 = import_project(&conn, &dir_b);
     add_tool(&conn, &detector, "opencode", &exe_a);
     add_tool(&conn, &detector, "opencode", &exe_b);
-    let state = tools::tool_state(&conn, &detector).unwrap();
+    let state = tools::tool_state(&conn).unwrap();
     let install_for = |path: &str| {
         state
             .entries

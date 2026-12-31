@@ -278,13 +278,13 @@ pub fn set_project_tool(
     conn: &Connection,
     project_id: &str,
     tool_id: Option<&str>,
-    detector: &dyn Detector,
+    _detector: &dyn Detector,
 ) -> Result<Project, AppError> {
     projects::get_project(conn, project_id)?;
 
     let target = tool_id.map(str::trim).filter(|value| !value.is_empty());
     if let Some(id) = target {
-        let state = tools::tool_state(conn, detector)?;
+        let state = tools::tool_state(conn)?;
         let entry = state
             .entries
             .iter()
@@ -347,7 +347,7 @@ pub fn launch_with_args(
     project_id: &str,
     tool_id: Option<&str>,
     extra_args: &[String],
-    detector: &dyn Detector,
+    _detector: &dyn Detector,
 ) -> Result<LaunchResult, AppError> {
     let project = projects::get_project(conn, project_id)?;
 
@@ -381,7 +381,7 @@ pub fn launch_with_args(
         ));
     }
 
-    let state = tools::tool_state(conn, detector)?;
+    let state = tools::tool_state(conn)?;
     let entry = state
         .entries
         .iter()
