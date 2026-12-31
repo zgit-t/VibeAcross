@@ -1,0 +1,56 @@
+name: CI
+
+# Gate B（2.0.0）后端验证环境：在 GitHub 托管 runner 上使用 MSVC 工具链
+# 执行 cargo check 与 cargo test。只做验证，不打包、不发布、不修改源码。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "src-tauri/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust check and test (windows-msvc)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Cargo check
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Cargo test
+        run: cargo test --locked --no-fail-fast --manifest-path src-tauri/Cargo.toml
