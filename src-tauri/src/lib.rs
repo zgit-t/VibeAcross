@@ -40,6 +40,7 @@ pub fn now_iso() -> String {
 }
 
 /// 最小通信示例：接收前端传入的名称并返回问候语。
+/// 演示命令；前端仅 `AboutDialog → GreetingDemo` 与 `useBackendInfo` 使用，计划在 Stage 4 随旧页面一并移除（本阶段仅标注）。
 #[tauri::command]
 fn greet(window: tauri::WebviewWindow, name: &str) -> Result<String, error::AppError> {
     let started = std::time::Instant::now();

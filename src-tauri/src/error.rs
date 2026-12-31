@@ -101,6 +101,8 @@ impl AppError {
 /// 按错误码推导默认类别与可重试性。
 ///
 /// `code` 仍是稳定契约；未列入的错误码回退为 `internal` 且不可重试。
+/// `retryable` 仅对可能因瞬时状态恢复的错误置 `true`（锁失败、超时、服务/进程尚未就绪、
+/// 外部 I/O 失败）；校验失败、冲突、未找到、能力不支持、认证被拒与确定性失败一律 `false`。
 pub fn classify_code(code: &str) -> (ErrorKind, bool) {
     use ErrorKind::*;
     match code {
@@ -214,9 +216,8 @@ pub fn classify_code(code: &str) -> (ErrorKind, bool) {
         | "NATIVE_HTTP_READ"
         | "NATIVE_HTTP_WRITE"
         | "NATIVE_HTTP_INVALID"
-        | "NATIVE_PORT"
+        |         "NATIVE_PORT"
         | "NATIVE_API_DISCOVERY"
-        | "NATIVE_AUTH_FAILED"
         | "NATIVE_CREATE_FAILED"
         | "NATIVE_GET_FAILED"
         | "NATIVE_DELETE_FAILED"
@@ -233,6 +234,7 @@ pub fn classify_code(code: &str) -> (ErrorKind, bool) {
         | "RESTORE_SIDECAR_FAILED"
         | "DIR_DELETE_FAILED" => (External, true),
         "NATIVE_RESPONSE"
+        | "NATIVE_AUTH_FAILED"
         | "BACKUP_CORRUPTED"
         | "BACKUP_FAILED"
         | "RESTORE_FAILED"
@@ -244,6 +246,7 @@ pub fn classify_code(code: &str) -> (ErrorKind, bool) {
         "DB_ERROR" | "DB_LOCK_FAILED" => (Internal, true),
         "TASK_JOIN_FAILED"
         | "IO_ERROR"
+        | "NATIVE_STORE_STRUCTURE"
         | "DB_CONSTRAINT"
         | "DB_CORRUPTED"
         | "DB_DIR_CREATE_FAILED"
@@ -354,9 +357,40 @@ mod tests {
             classify_code("SOME_FUTURE_CODE"),
             (ErrorKind::Internal, false)
         );
+        // 认证被拒属确定性失败：同一凭据重试不会成功。
+        assert_eq!(
+            classify_code("NATIVE_AUTH_FAILED"),
+            (ErrorKind::External, false)
+        );
+        // 内部哨兵码（不直接外泄）显式归入内部类。
+        assert_eq!(
+            classify_code("NATIVE_STORE_STRUCTURE"),
+            (ErrorKind::Internal, false)
+        );
         // 超时类必须可重试；校验类一律不可重试。
         assert!(classify_code("NATIVE_HTTP_TIMEOUT").1);
         assert!(!classify_code("PATH_EMPTY").1);
+        // 可重试只用于瞬时状态（锁 / 超时 / 服务尚未就绪），校验与冲突类不可重试。
+        for code in [
+            "PROJECT_DUPLICATE",
+            "PROJECT_NAME_EMPTY",
+            "TOOL_NOT_FOUND",
+            "WINDOW_NOT_ALLOWED",
+            "NATIVE_CREATE_UNSUPPORTED",
+            "BACKUP_INVALID",
+        ] {
+            assert!(!classify_code(code).1, "{code} 不应可重试");
+        }
+        for code in [
+            "CONFLICT_STALE",
+            "NATIVE_TIMEOUT",
+            "TOOL_NOT_READY",
+            "DB_ERROR",
+            "DB_LOCK_FAILED",
+            "LAUNCH_FAILED",
+        ] {
+            assert!(classify_code(code).1, "{code} 应可重试");
+        }
     }
 
     #[test]

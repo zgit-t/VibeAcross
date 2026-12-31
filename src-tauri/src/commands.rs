@@ -1071,7 +1071,9 @@ pub fn touch_session(
     __result
 }
 
-/// 旧版仅本地删除兼容函数；不注册为 IPC，前端必须使用带明确范围的命令。
+/// 旧版仅本地删除兼容函数；不注册为 IPC、不在 `COMMAND_POLICIES` 中，前端必须使用带明确范围的命令。
+/// 保留仅为兼容既有调用方与测试，不进入窗口来源校验；禁止重新注册（`tests/caller_policy.rs` 校验）。
+#[allow(dead_code)]
 #[tauri::command(async)]
 pub fn delete_session(db: State<Database>, id: String) -> Result<(), AppError> {
     let __started = std::time::Instant::now();
