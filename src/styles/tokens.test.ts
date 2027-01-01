@@ -232,6 +232,12 @@ describe("tokens.css 冻结色板（D1.8 §1.2）", () => {
     );
   });
 
+  it("外壳布局令牌为冻结尺寸（Rail 200 / 折叠 56、命令栏 52）", () => {
+    expect(tokensCss).toContain("--sidebar-width: 200px;");
+    expect(tokensCss).toContain("--sidebar-width-collapsed: 56px;");
+    expect(tokensCss).toContain("--topbar-height: 52px;");
+  });
+
   it("prefers-reduced-motion 下关闭过渡时长", () => {
     expect(tokensCss).toMatch(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*--transition-theme:\s*0ms/,

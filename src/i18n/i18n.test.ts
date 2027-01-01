@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { ALL_NAV } from "../config/navigation";
+import { THEME_MODES } from "../context/theme";
 import { enUS } from "./en-US";
 import {
   DEFAULT_LOCALE,
@@ -76,5 +78,43 @@ describe("locale 工具", () => {
 
   it("默认语言为简体中文", () => {
     expect(getLocale()).toBe(DEFAULT_LOCALE);
+  });
+});
+
+describe("Stage 3 主题与外壳文案覆盖", () => {
+  const THEME_LABEL_KEYS: Record<string, TranslationKey> = {
+    midnight: "settings.themeMidnight",
+    cloud: "settings.themeCloud",
+    aurora: "settings.themeAurora",
+    mint: "settings.themeMint",
+    sunset: "settings.themeSunset",
+    oled: "settings.themeOled",
+    system: "settings.themeSystem",
+  };
+
+  it("7 个主题模式与文案键一一对应且中英文非空", () => {
+    expect(Object.keys(THEME_LABEL_KEYS)).toEqual([...THEME_MODES]);
+    for (const key of Object.values(THEME_LABEL_KEYS)) {
+      expect(translate("zh-CN", key)).not.toBe(key);
+      expect(translate("en-US", key)).not.toBe(key);
+      expect(translate("zh-CN", key)).not.toBe("");
+      expect(translate("en-US", key)).not.toBe("");
+    }
+  });
+
+  it("Studio Rail 的 7 个页面文案键均存在", () => {
+    expect(ALL_NAV.map((item) => item.id)).toEqual([
+      "home",
+      "projects",
+      "sessions",
+      "tasks",
+      "tools",
+      "tutorials",
+      "settings",
+    ]);
+    for (const item of ALL_NAV) {
+      expect(translate("zh-CN", item.labelKey)).not.toBe(item.labelKey);
+      expect(translate("en-US", item.labelKey)).not.toBe(item.labelKey);
+    }
   });
 });
