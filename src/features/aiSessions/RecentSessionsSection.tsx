@@ -59,7 +59,7 @@ export function RecentSessionsSection() {
   const { navigate } = useApp();
   const { projects } = useProjects();
   const { tools } = useTools();
-  const { bumpRevision } = useRevision();
+  const { bumpDomain } = useRevision();
   const { t } = useI18n();
   const { sessions, loading, error, reload } = useRecentSessions();
 
@@ -108,7 +108,8 @@ export function RecentSessionsSection() {
     try {
       // 复用后端已核实的原生会话恢复接口，传入明确的 session id。
       await restoreNativeSession(pending.id);
-      bumpRevision();
+      bumpDomain("sessions");
+      bumpDomain("projects");
       setOpenedName(aiSessionName(pending));
       setPending(null);
     } catch (cause) {

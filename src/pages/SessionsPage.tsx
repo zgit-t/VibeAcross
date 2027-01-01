@@ -97,7 +97,7 @@ export function SessionsPage() {
   const { openProject, pendingSessionId, clearPendingSession } = useApp();
   const { projects } = useProjects();
   const { tools } = useTools();
-  const { desktopAvailable, bumpRevision } = useRevision();
+  const { desktopAvailable, bumpDomain } = useRevision();
   const { sessions: allSessions, loading, error, reload } = useRecentSessions(
     null,
   );
@@ -296,7 +296,7 @@ export function SessionsPage() {
       }
       // 同步可能写入了新的本地记录：广播版本号以重新拉取列表，并让概览等其它
       // 页面一并更新，保证跨页数据一致。
-      bumpRevision();
+      bumpDomain("sessions");
     } finally {
       setRefreshBusy(false);
     }
@@ -308,7 +308,8 @@ export function SessionsPage() {
     setNotice(null);
     try {
       await restoreNativeSession(session.id);
-      bumpRevision();
+      bumpDomain("sessions");
+      bumpDomain("projects");
       setNotice({
         tone: "success",
         message: t("sessionCenter.opened", { name: labelFor(session) }),
@@ -330,7 +331,7 @@ export function SessionsPage() {
     try {
       // 只做「在项目目录中打开该工具」，明确区别于恢复原生会话。
       const result = await launchProject(session.projectId, session.toolId);
-      bumpRevision();
+      bumpDomain("projects");
       setNotice({
         tone: "success",
         message: t("sessionCenter.openProjectSuccess", {
@@ -373,7 +374,7 @@ export function SessionsPage() {
         name,
         renameSyncNative,
       );
-      bumpRevision();
+      bumpDomain("sessions");
       setOverrides((prev) => new Map(prev).set(target.id, outcome.session));
       setRenameTarget(null);
     } catch (cause) {
@@ -390,7 +391,7 @@ export function SessionsPage() {
     setDeleteTarget(null);
     setActionError(null);
     setNotice(null);
-    bumpRevision();
+    bumpDomain("sessions");
 
     if (outcome.localCleanupFailed) {
       if (outcome.nativeDeleted) {

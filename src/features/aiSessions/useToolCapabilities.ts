@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useRevision } from "../../context/RevisionContext";
+import { useDomainRevision, useRevision } from "../../context/RevisionContext";
 import { sessionCapabilities } from "../../services/sessions";
 import type { NativeSessionCapabilities } from "../../types/domain";
 
@@ -17,7 +17,8 @@ export interface ToolCapabilitiesResult {
  * 绝不当作支持。工具集合变化或数据版本号变化时重新拉取。
  */
 export function useToolCapabilities(toolIds: string[]): ToolCapabilitiesResult {
-  const { desktopAvailable, revision } = useRevision();
+  const { desktopAvailable } = useRevision();
+  const revision = useDomainRevision("tools");
   const key = useMemo(
     () => Array.from(new Set(toolIds.filter(Boolean))).sort().join("\n"),
     [toolIds],

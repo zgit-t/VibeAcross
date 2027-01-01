@@ -9,7 +9,7 @@ import type {
 import { t } from "../i18n/translate";
 import { toErrorMessage } from "../services/backend";
 import * as tasksService from "../services/tasks";
-import { useRevision } from "./RevisionContext";
+import { useDomainRevision, useRevision } from "./RevisionContext";
 
 const EMPTY_STATS: TaskStats = { todo: 0, inProgress: 0, done: 0, total: 0 };
 
@@ -23,11 +23,12 @@ export interface TaskList {
 /**
  * 订阅任务列表。
  *
- * `query` 会被序列化后作为依赖：条件变化或全局版本号变化时自动重新拉取，
+ * `query` 会被序列化后作为依赖：条件变化或 tasks 域版本号变化时自动重新拉取，
  * 因此任务的新增、编辑、状态切换都会实时反映到所有列表。
  */
 export function useTaskList(query: TaskQuery = {}): TaskList {
-  const { revision, desktopAvailable } = useRevision();
+  const { desktopAvailable } = useRevision();
+  const revision = useDomainRevision("tasks");
   // 序列化后作为稳定依赖，避免对象字面量导致每次渲染都重新拉取。
   const key = JSON.stringify(query);
 
@@ -73,7 +74,8 @@ export function useTaskList(query: TaskQuery = {}): TaskList {
 
 /** 订阅全局任务统计（按状态计数）。 */
 export function useTaskStats(): TaskStats {
-  const { revision, desktopAvailable } = useRevision();
+  const { desktopAvailable } = useRevision();
+  const revision = useDomainRevision("tasks");
   const [stats, setStats] = useState<TaskStats>(EMPTY_STATS);
   const requestIdRef = useRef(0);
 
@@ -109,22 +111,19 @@ export interface TaskActions {
 }
 
 /**
- * 任务变更操作。成功后自增全局版本号，驱动列表与统计自动刷新。
+ * 任务变更操作。成功后标记 tasks 域已变更，驱动任务列表与统计自动刷新；
+ * 失败时保留后端返回的原始错误对象（BackendError）向上抛。
  */
 export function useTaskActions(): TaskActions {
-  const { bumpRevision } = useRevision();
+  const { bumpDomain } = useRevision();
 
   const run = useCallback(
     async <T,>(action: () => Promise<T>): Promise<T> => {
-      try {
-        const result = await action();
-        bumpRevision();
-        return result;
-      } catch (cause) {
-        throw new Error(toErrorMessage(cause));
-      }
+      const result = await action();
+      bumpDomain("tasks");
+      return result;
     },
-    [bumpRevision],
+    [bumpDomain],
   );
 
   return useMemo<TaskActions>(

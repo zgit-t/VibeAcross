@@ -45,6 +45,7 @@ export const zhCN = {
   "error.readTasks": "读取任务列表失败。",
   "error.readWorkspace": "读取工作上下文失败。",
   "error.readSessions": "读取会话列表失败。",
+  "error.readSnapshot": "读取工作台概览失败。",
   "error.saveSettings": "保存设置失败。",
 
   // 导航与外壳

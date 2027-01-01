@@ -98,7 +98,7 @@ export function RunSessionDialog({
   onToolChange,
 }: RunSessionDialogProps) {
   const { t } = useI18n();
-  const { bumpRevision } = useRevision();
+  const { bumpDomain } = useRevision();
 
   const projectId = project?.id ?? null;
   const pathExists = project?.pathExists ?? false;
@@ -284,7 +284,7 @@ export function RunSessionDialog({
     try {
       // 只做「在项目目录中打开该工具」，绝不冒充新建 / 恢复会话。
       const result = await launchProject(projectId, toolId);
-      bumpRevision();
+      bumpDomain("projects");
       setNotice({
         tone: "success",
         title: t("aiSession.openToolSuccess", { tool: result.toolName }),
@@ -316,7 +316,8 @@ export function RunSessionDialog({
         displayName: name ? name : null,
         launch: true,
       });
-      bumpRevision();
+      bumpDomain("sessions");
+      bumpDomain("projects");
       // 启动失败意味着「会话已创建，但后续启动步骤未完成」，如实报告并刷新列表；
       // 绝不谎报完全成功。
       const warning = outcome.launchError
@@ -352,7 +353,8 @@ export function RunSessionDialog({
     setNotice(null);
     try {
       await restoreNativeSession(session.id);
-      bumpRevision();
+      bumpDomain("sessions");
+      bumpDomain("projects");
       setNotice({
         tone: "success",
         title: t("aiSession.successRestored", {
@@ -395,7 +397,7 @@ export function RunSessionDialog({
         name,
         editSyncNative,
       );
-      bumpRevision();
+      bumpDomain("sessions");
       setSessions((prev) =>
         prev.map((item) => (item.id === session.id ? outcome.session : item)),
       );
@@ -415,7 +417,7 @@ export function RunSessionDialog({
     setDeleteTarget(null);
     setError(null);
     setNotice(null);
-    bumpRevision();
+    bumpDomain("sessions");
 
     if (outcome.localCleanupFailed) {
       setSessions((prev) =>

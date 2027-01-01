@@ -9,7 +9,8 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { isDesktopRuntime, toErrorMessage } from "../services/backend";
-import { getSettings, updateSettings } from "../services/settings";
+import { updateSettings } from "../services/settings";
+import { loadBootstrapSettings } from "./settingsBootstrap";
 import { readPreference, writePreference } from "../services/preferences";
 import { normalizeLocale, setLocale as setActiveLocale } from "../i18n/locale";
 import type { Locale } from "../i18n/locale";
@@ -146,7 +147,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const loaded = await getSettings();
+        const loaded = await loadBootstrapSettings();
         if (cancelled) {
           return;
         }

@@ -11,6 +11,8 @@ import type { ReactNode } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { isDesktopRuntime, toErrorMessage } from "../services/backend";
 import { getSettings, updateSettings } from "../services/settings";
+import { loadBootstrapSettings } from "./settingsBootstrap";
+import { currentWindowLabel } from "./windowLabel";
 import { t } from "../i18n/translate";
 import {
   THEME_STORAGE_KEY,
@@ -48,19 +50,7 @@ export interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 /** 当前窗口 label（Tauri 宿主注入）；非桌面环境回退 `main`。 */
-export function currentWindowLabel(): string {
-  if (typeof window === "undefined") {
-    return "main";
-  }
-  const internals = (
-    window as unknown as {
-      __TAURI_INTERNALS__?: {
-        metadata?: { currentWindow?: { label?: string } };
-      };
-    }
-  ).__TAURI_INTERNALS__;
-  return internals?.metadata?.currentWindow?.label ?? "main";
-}
+export { currentWindowLabel } from "./windowLabel";
 
 /**
  * 主题单一实现（D1.8 / N3）：
@@ -109,7 +99,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     void (async () => {
       try {
-        const loaded = await getSettings();
+        // 与 AppContext 共享同一次启动设置读取（首屏 IPC 预算）。
+        const loaded = await loadBootstrapSettings();
         if (cancelled) {
           return;
         }

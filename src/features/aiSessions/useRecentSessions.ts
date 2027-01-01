@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRevision } from "../../context/RevisionContext";
+import { useDomainRevision, useRevision } from "../../context/RevisionContext";
 import { toErrorMessage } from "../../services/backend";
 import { listSessions } from "../../services/sessions";
 import { t } from "../../i18n/translate";
@@ -25,7 +25,12 @@ export interface RecentSessionsResult {
  * 以保证展示的是真实、最新的记录。
  */
 export function useRecentSessions(limit: number | null = 5): RecentSessionsResult {
-  const { revision, desktopAvailable } = useRevision();
+  const { desktopAvailable } = useRevision();
+  // 会话列表包含项目名与工具名（后端联表派生），项目 / 工具改名后也需刷新显示。
+  const sessionsRevision = useDomainRevision("sessions");
+  const projectsRevision = useDomainRevision("projects");
+  const toolsRevision = useDomainRevision("tools");
+  const revision = `${sessionsRevision}:${projectsRevision}:${toolsRevision}`;
   const [all, setAll] = useState<AiSession[]>([]);
   const [loading, setLoading] = useState(desktopAvailable);
   const [error, setError] = useState<string | null>(null);

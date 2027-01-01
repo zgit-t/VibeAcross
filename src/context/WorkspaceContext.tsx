@@ -21,6 +21,7 @@ import {
 } from "../services/backend";
 import * as workspaceService from "../services/workspace";
 import { useRevision } from "./RevisionContext";
+import type { DataDomain } from "./RevisionContext";
 import { useApp } from "./AppContext";
 
 type AutoRestoreState = "idle" | "running" | "success" | "failed";
@@ -39,6 +40,8 @@ interface WorkspaceContextValue {
   error: string | null;
   desktopAvailable: boolean;
   refresh: () => Promise<void>;
+  /** 尚未加载时读取一次；已加载或加载中时不重复请求。 */
+  ensureLoaded: () => Promise<void>;
   clearError: () => void;
   createSession: (input: WorkspaceSessionInput) => Promise<WorkspaceSession>;
   updateSession: (
@@ -55,16 +58,36 @@ interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
+/** 与后端 `list_workspace_sessions` 的 ORDER BY 对齐的本地排序。 */
+export function compareWorkspaceSessions(
+  a: WorkspaceSession,
+  b: WorkspaceSession,
+): number {
+  const aMissing = !a.lastUsedAt;
+  const bMissing = !b.lastUsedAt;
+  if (aMissing !== bMissing) {
+    return aMissing ? 1 : -1;
+  }
+  if (!aMissing && !bMissing && a.lastUsedAt !== b.lastUsedAt) {
+    return b.lastUsedAt!.localeCompare(a.lastUsedAt!);
+  }
+  if (a.updatedAt !== b.updatedAt) {
+    return b.updatedAt.localeCompare(a.updatedAt);
+  }
+  return a.id.localeCompare(b.id);
+}
+
 /**
  * 工作上下文数据的统一来源（Phase 7）。
  *
- * 所有读写均通过 Rust 后端命令完成；恢复操作完成后重新拉取列表以刷新
- * 「上次恢复结果 / 最近使用时间」。自动恢复默认关闭，仅在用户于设置中
- * 明确开启、且已完成设置与列表加载后执行一次。
+ * 所有读写均通过 Rust 后端命令完成；增删改用返回记录局部更新，恢复操作由
+ * 后端写入最近使用时间与恢复结果，成功后重新读取列表以对齐真实状态。
+ * 启动自动恢复默认关闭，仅在用户于设置中明确开启、且已完成设置与列表加载后
+ * 执行一次——因此仅在开启自动恢复或页面消费数据时才在启动阶段读取列表。
  */
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const desktopAvailable = isDesktopRuntime();
-  const { bumpRevision } = useRevision();
+  const { bumpDomain, externalRevisions } = useRevision();
   const { settingsLoaded, autoRestoreLastContext } = useApp();
 
   const [sessions, setSessions] = useState<WorkspaceSession[]>([]);
@@ -74,57 +97,147 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     state: "idle",
     message: null,
   });
+  const requestRef = useRef(0);
+  const loadedRef = useRef(false);
+  const inflightRef = useRef<Promise<void> | null>(null);
 
-  const load = useCallback(async () => {
+  const requestLoad = useCallback(async (): Promise<void> => {
     if (!desktopAvailable) {
       setSessions([]);
       setLoading(false);
+      loadedRef.current = true;
       return;
     }
+    const token = requestRef.current + 1;
+    requestRef.current = token;
     setLoading(true);
     try {
       const result = await workspaceService.listWorkspaceSessions();
+      if (requestRef.current !== token) {
+        return;
+      }
       setSessions(result);
       setError(null);
+      loadedRef.current = true;
     } catch (cause) {
+      if (requestRef.current !== token) {
+        return;
+      }
       setError(toErrorMessage(cause, t("error.readWorkspace")));
     } finally {
-      setLoading(false);
+      if (requestRef.current === token) {
+        setLoading(false);
+      }
     }
   }, [desktopAvailable]);
 
+  const ensureLoaded = useCallback((): Promise<void> => {
+    if (loadedRef.current) {
+      return Promise.resolve();
+    }
+    if (inflightRef.current) {
+      return inflightRef.current;
+    }
+    const task = requestLoad();
+    inflightRef.current = task;
+    void task.finally(() => {
+      if (inflightRef.current === task) {
+        inflightRef.current = null;
+      }
+    });
+    return task;
+  }, [requestLoad]);
+
+  const refresh = useCallback(() => requestLoad(), [requestLoad]);
+
+  // 开启「启动时自动恢复」时，即使当前视图不消费工作上下文数据也需提前读取列表。
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!desktopAvailable) {
+      return;
+    }
+    if (settingsLoaded && autoRestoreLastContext) {
+      void ensureLoaded();
+    }
+  }, [desktopAvailable, settingsLoaded, autoRestoreLastContext, ensureLoaded]);
+
+  // 其它窗口 / 后端变更了 workspace 域：重取整表。
+  const externalVersion = externalRevisions.workspace;
+  const firstExternalRef = useRef(true);
+  useEffect(() => {
+    if (firstExternalRef.current) {
+      firstExternalRef.current = false;
+      return;
+    }
+    if (loadedRef.current) {
+      void requestLoad();
+    }
+  }, [externalVersion, requestLoad]);
 
   const lastSession = sessions.length > 0 ? sessions[0] : null;
 
+  const applySession = useCallback(
+    (updated: WorkspaceSession) => {
+      // 极端情况（返回值缺失）：退回读取整表，避免用无效记录污染列表。
+      if (!updated || typeof updated.id !== "string") {
+        void requestLoad();
+        return;
+      }
+      setSessions((prev) => {
+        const exists = prev.some((session) => session.id === updated.id);
+        const merged = exists
+          ? prev.map((session) =>
+              session.id === updated.id ? updated : session,
+            )
+          : [...prev, updated];
+        return merged.sort(compareWorkspaceSessions);
+      });
+    },
+    [requestLoad],
+  );
+
+  /**
+   * 增删改写操作统一流程：成功后用返回记录局部更新，并标记 workspace 域；
+   * 失败时保留后端返回的原始错误对象向上抛。
+   */
   const mutate = useCallback(
-    async <T,>(action: () => Promise<T>): Promise<T> => {
+    async <T,>(
+      action: () => Promise<T>,
+      apply: (result: T) => void,
+      domains: DataDomain[] = ["workspace"],
+    ): Promise<T> => {
       if (!desktopAvailable) {
         throw new Error(notDesktopMessage());
       }
-      try {
-        const result = await action();
-        setError(null);
-        await load();
-        // 增删改与恢复操作成功后自增版本号，驱动相关视图刷新。
-        bumpRevision();
-        return result;
-      } catch (cause) {
-        throw new Error(toErrorMessage(cause));
+      const result = await action();
+      setError(null);
+      apply(result);
+      loadedRef.current = true;
+      for (const domain of domains) {
+        bumpDomain(domain);
       }
+      return result;
     },
-    [desktopAvailable, load, bumpRevision],
+    [desktopAvailable, bumpDomain],
   );
 
   const restoreSession = useCallback(
-    (id: string, toolId: string | null = null) =>
-      mutate(() => workspaceService.restoreWorkspaceSession(id, toolId)),
-    [mutate],
+    async (id: string, toolId: string | null = null): Promise<LaunchResult> => {
+      if (!desktopAvailable) {
+        throw new Error(notDesktopMessage());
+      }
+      const result = await workspaceService.restoreWorkspaceSession(id, toolId);
+      setError(null);
+      // 恢复结果（最近使用时间、恢复状态）由后端写入；列表重新读取以对齐真实值。
+      await requestLoad();
+      // 与后端策略表一致：恢复工作上下文同时影响 workspace 与 projects 域。
+      bumpDomain("workspace");
+      bumpDomain("projects");
+      return result;
+    },
+    [desktopAvailable, requestLoad, bumpDomain],
   );
 
-  // 启动时自动恢复：仅在用户显式开启、且设置与列表均已就绪后尝试一次。
+  // 启动时自动恢复：仅在用户显式开启、且设置与列表均就绪后尝试一次。
   const attemptedRef = useRef(false);
   useEffect(() => {
     if (attemptedRef.current || !desktopAvailable || !settingsLoaded || loading) {
@@ -165,21 +278,40 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       loading,
       error,
       desktopAvailable,
-      refresh: load,
+      refresh,
+      ensureLoaded,
       clearError: () => setError(null),
       createSession: (input) =>
-        mutate(() => workspaceService.createWorkspaceSession(input)),
+        mutate(() => workspaceService.createWorkspaceSession(input), applySession),
       updateSession: (id, input) =>
-        mutate(() => workspaceService.updateWorkspaceSession(id, input)),
-      deleteSession: (id) =>
-        mutate(() => workspaceService.deleteWorkspaceSession(id)).then(
-          () => undefined,
+        mutate(
+          () => workspaceService.updateWorkspaceSession(id, input),
+          applySession,
         ),
+      deleteSession: (id) =>
+        mutate(
+          () => workspaceService.deleteWorkspaceSession(id),
+          () => {
+            setSessions((prev) => prev.filter((session) => session.id !== id));
+          },
+        ).then(() => undefined),
       restoreSession,
       autoRestore,
       dismissAutoRestore: () => setAutoRestore({ state: "idle", message: null }),
     }),
-    [sessions, lastSession, loading, error, desktopAvailable, load, mutate, restoreSession, autoRestore],
+    [
+      sessions,
+      lastSession,
+      loading,
+      error,
+      desktopAvailable,
+      refresh,
+      ensureLoaded,
+      mutate,
+      applySession,
+      restoreSession,
+      autoRestore,
+    ],
   );
 
   return (
@@ -191,6 +323,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
 export function useWorkspace(): WorkspaceContextValue {
   const context = useContext(WorkspaceContext);
+  const ensureLoaded = context?.ensureLoaded;
+  useEffect(() => {
+    if (ensureLoaded) {
+      void ensureLoaded();
+    }
+  }, [ensureLoaded]);
   if (!context) {
     throw new Error("useWorkspace 必须在 WorkspaceProvider 内部使用。");
   }

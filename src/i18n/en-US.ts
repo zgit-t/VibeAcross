@@ -48,6 +48,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "error.readTasks": "Failed to load tasks.",
   "error.readWorkspace": "Failed to load sessions.",
   "error.readSessions": "Failed to load sessions.",
+  "error.readSnapshot": "Failed to load the workspace overview.",
   "error.saveSettings": "Failed to save settings.",
 
   // Navigation & shell

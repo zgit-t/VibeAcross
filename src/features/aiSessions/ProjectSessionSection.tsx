@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Play, Plus, Wrench, X } from "lucide-react";
 import { useApp } from "../../context/AppContext";
 import { useProjects } from "../../context/ProjectsContext";
-import { useRevision } from "../../context/RevisionContext";
+import { useDomainRevision, useRevision } from "../../context/RevisionContext";
 import { useI18n } from "../../i18n";
 import { toErrorMessage } from "../../services/backend";
 import {
@@ -41,7 +41,8 @@ export function ProjectSessionSection({
 }: ProjectSessionSectionProps) {
   const { t } = useI18n();
   const { navigate } = useApp();
-  const { bumpRevision, desktopAvailable, revision } = useRevision();
+  const { bumpDomain, desktopAvailable } = useRevision();
+  const revision = useDomainRevision("projects");
   const { setProjectTool: persistProjectTool, refresh: refreshProjects } =
     useProjects();
 
@@ -130,7 +131,7 @@ export function ProjectSessionSection({
       setReloadKey((key) => key + 1);
       // 关联新工具即成为当前工具（后端已写入），刷新项目以同步选择器。
       await refreshProjects();
-      bumpRevision();
+      bumpDomain("projects");
     } catch (cause) {
       setError(toErrorMessage(cause, t("projectTools.addFailed")));
     } finally {
@@ -150,7 +151,8 @@ export function ProjectSessionSection({
       setConfirmRemove(null);
       setFlowOpen(false);
       setReloadKey((key) => key + 1);
-      bumpRevision();
+      bumpDomain("projects");
+      bumpDomain("sessions");
     } catch (cause) {
       setError(toErrorMessage(cause, t("projectTools.removeFailed")));
     } finally {
